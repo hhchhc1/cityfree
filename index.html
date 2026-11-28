@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261128-fix587-natural-battlefield-80pct">
+<meta name="cf-build" content="20261128-fix588-battlefield-combat-upgrades">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -1511,6 +1511,54 @@ function inInvField(x, z, pad) {
   const p = pad || 0;
   return x > INV_FIELD.x0 - p && x < INV_FIELD.x1 + p &&
          z > INV_FIELD.z0 - p && z < INV_FIELD.z1 + p;
+}
+// ========== 【fix588·2026-11-28】战场公共边界 / 伤害 / 道具状态 ==========
+// 用户反馈集中在"敌人跑进城里""坦克被战壕卡住""敌人打不到军方飞机坦克""战场缺补给"。
+// 根因是外敌、异族载具、军方载具各有各的边界/碰撞/伤害分支，改一处漏一处。
+// 这里收成一套公共函数：所有 fix588 的新逻辑都从这里取，避免再次走样。
+var INV588_PICKUPS = [];
+var INV588_BUFF = { atkT: 0, defT: 0, magicT: 0, magicPrev: null };
+var INV588_FLAG = { stage: 0, x: 0, z: 0 };
+var INV588_PICKUP_T = 0;
+// 把目标/点位夹回战场内部：玩家站在城里时，敌人最多压到战壕南沿，不再追进城市。
+function inv588Clamp(p, pad) {
+  const d = (typeof pad === 'number') ? pad : 0;
+  p.x = Math.max(INV_FIELD.x0 + d, Math.min(INV_FIELD.x1 - d, p.x));
+  p.z = Math.max(INV_FIELD.z0 + d, Math.min(INV_FIELD.z1 - d, p.z));
+  return p;
+}
+// 坦克/飞碟通用：车底 2.4m 以下（沙袋、铁丝网、浅沟胸墙）直接跨过去，
+// 只有真正的高墙/碉堡才挡路；地面高度继续用 terrainHeight，轮胎不会悬空。
+function inv588TankCollide(p, r, gy) {
+  collideBuildingsFast(p, r, gy + 2.4);
+  // 战场内按战场边界夹取；五星通缉在城里追玩家时仍走原城市边界，不能把坦克拽回战场。
+  if (invasionActive) inv588Clamp(p, 1); else clampCity(p);
+}
+function inv588TankHitsTall(x, z, r, gy) {
+  for (const b of buildings) {
+    if (b.maxX < x - r || b.minX > x + r || b.maxZ < z - r || b.minZ > z + r) continue;
+    const cx = Math.max(b.minX, Math.min(x, b.maxX)), cz = Math.max(b.minZ, Math.min(z, b.maxZ));
+    if (Math.hypot(x - cx, z - cz) >= r) continue;
+    if ((typeof b.top === 'number' ? b.top : (b.bottom || 0) + 1) > gy + 2.3) return true;
+  }
+  return false;
+}
+// 敌方所有武器对一个目标的统一结算入口：人 / 城管 / 军方飞机 / 军方坦克 / 玩家。
+// 原来各分支只认 resident 和 cop，所以军方飞机坦克完全不会被敌人打掉。
+function inv588DamageTarget(tgt, dmg, gun, fromX, fromZ, attacker) {
+  if (!tgt) return;
+  if (tgt.player) { npcShotPlayer(dmg, fromX, fromZ, gun || 'rifle'); return; }
+  if (tgt.isCop) { try { hitCop(tgt.cop || tgt, dmg, 'npc'); } catch (e) {} return; }
+  if (tgt.isMilHeli) { try { damageMilHeli(dmg); } catch (e) {} return; }
+  if (tgt.isMilTank) {
+    try { const mt = (typeof milTank !== 'undefined') ? milTank : null; if (mt) damageCar(mt, dmg, false); } catch (e) {}
+    return;
+  }
+  if (tgt.hp !== undefined) {
+    try { damageResident(tgt, dmg, 'npc', attacker || null); }
+    catch (e) { tgt.hp -= dmg; if (tgt.hp <= 0) killResident(tgt, 'npc'); }
+    try { spawnBurst(tgt.x, tgt.z, 0xff4422, 3); } catch (e) {}
+  }
 }
 // 地形高度：城市（含道路）保持平整，外圈乡村丘陵起伏，南侧海滩向水面下坡
 function terrainHeight(x, z) {
@@ -8110,13 +8158,33 @@ function initInvTorchLights() {
     INV_TORCH_LIGHTS.push(pl);
   }
 }
+var INV588_NIGHT_GLOWS = [];
+function initInv588NightGlows() {
+  if (INV588_NIGHT_GLOWS.length) return;
+  const pts = [{ x: -9.5, z: -311 }, { x: -102, z: -402 }, { x: 102, z: -402 }, { x: 0, z: -486 }];
+  for (const p of pts) {
+    try {
+      const m = new THREE.Mesh(new THREE.CircleGeometry(17, 24),
+        new THREE.MeshBasicMaterial({ color: 0xffb45c, transparent: true, opacity: 0,
+          blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+      m.rotation.x = -Math.PI / 2; m.position.set(p.x, terrainHeight(p.x, p.z) + 0.09, p.z);
+      scene.add(m); INV588_NIGHT_GLOWS.push(m);
+    } catch (e) {}
+  }
+}
 function updateInvTorchLights(nightF) {
-  if (!INV_TORCH_SPOTS.length) return;
+  if (!INV_TORCH_SPOTS.length && !invasionActive) return;
   if (invTorchPoolMat) {
     invTorchPoolMat.opacity = 0.62 * nightF;
     invTorchPoolMat.visible = nightF > 0.02;
   }
-  if (nightF < 0.04) {
+  initInv588NightGlows();
+  const inBattleNow = invasionActive && nightF > 0.04;
+  for (const m of INV588_NIGHT_GLOWS) {
+    m.visible = inBattleNow;
+    if (inBattleNow) m.material.opacity = 0.10 + 0.06 * (0.5 + 0.5 * Math.sin(performance.now() * 0.002));
+  }
+  if (nightF < 0.04 || !INV_TORCH_SPOTS.length) {
     for (const pl of INV_TORCH_LIGHTS) { pl.intensity = 0; pl.visible = false; }
     return;
   }
@@ -8130,15 +8198,38 @@ function updateInvTorchLights(nightF) {
   }
   near.sort((a, b) => a.d2 - b.d2);
   const t = performance.now() * 0.006;
+  const floodPts = [{ x: -9.5, z: -311 }, { x: -102, z: -402 }, { x: 102, z: -402 }, { x: 0, z: -486 }];
+  let flood = floodPts[0], fd = Infinity;
+  for (const p of floodPts) { const dd = Math.hypot(p.x - px, p.z - pz); if (dd < fd) { fd = dd; flood = p; } }
   for (let i = 0; i < INV_TORCH_LIGHTS.length; i++) {
     const pl = INV_TORCH_LIGHTS[i], e = near[i];
+    pl.distance = 42;
+    // 【fix588】用户："晚上阵地还是有光照不到的地方很黑" —— 原来 3/4 盏灯全挤在玩家
+    // 最近的火把上，火把间隔 24~48m，中间大片阵地仍是黑的。现在固定分配：
+    // 1 盏跟随玩家正上方（保证脚下永远看得见），1 盏钉在最近的阵地泛光点，其余给最近火把。
+    const last = i === INV_TORCH_LIGHTS.length - 1;
+    if (inBattleNow && last) {
+      pl.visible = true;
+      pl.color.setHex(0xffd3a0);
+      pl.position.set(px, terrainHeight(px, pz) + 5.4, pz);
+      pl.intensity = (isMobile ? 2.3 : 2.0) * nightF;
+      continue;
+    }
+    if (inBattleNow && i % 2 === 1) {
+      pl.visible = true;
+      pl.color.setHex(0xffb45c);
+      pl.position.set(flood.x, terrainHeight(flood.x, flood.z) + 3.0, flood.z);
+      pl.intensity = (isMobile ? 3.4 : 3.0) * nightF * (0.94 + 0.06 * Math.sin(t + i));
+      continue;
+    }
     if (!e || e.d2 > 92 * 92) { pl.intensity = 0; pl.visible = false; continue; }
     pl.visible = true;
+    pl.color.setHex(0xffa64d);
     pl.position.set(e.s.x, e.s.y + 2.05, e.s.z);
     const d = Math.sqrt(e.d2);
-    const fade = Math.max(0.25, 1 - d / 92);
+    const fade = Math.max(0.3, 1 - d / 92);
     const flicker = 0.92 + 0.08 * Math.sin(t + i * 1.7);
-    pl.intensity = (isMobile ? 2.8 : 2.2) * (e.s.boost || 1) * nightF * fade * flicker;
+    pl.intensity = (isMobile ? 3.0 : 2.5) * (e.s.boost || 1) * nightF * fade * flicker;
   }
 }
 
@@ -8399,6 +8490,23 @@ function updateBattleFlags(dt) {
     const wz = c.z - lx * sa + lz * ca;
     F.demon.group.position.set(wx, terrainHeight(wx, wz), wz);
     F.demon.group.rotation.y = a;
+  }
+  // 【fix588·2026-11-28·用户："让冲到最前面的敌方士兵拿着旗子，然后一直记录旗子的位置。
+  // 如果敌方拿旗士兵跨过第几个关口，要在屏幕中用文字显示出来"】
+  // 旗手位置每帧记录到 INV588_FLAG；关口按 z 从北到南分 4 道，只在首次跨过时播报一次。
+  if (invasionActive && !F.cityLost && !invFlagCutscene && !invWinCutscene) {
+    const c = F.carrier;
+    if (c && c.alive && !c.down) {
+      INV588_FLAG.x = c.x; INV588_FLAG.z = c.z;
+      const _stage = c.z >= -330 ? 4 : (c.z >= -375 ? 3 : (c.z >= -425 ? 2 : (c.z >= -475 ? 1 : 0)));
+      if (_stage > INV588_FLAG.stage) {
+        INV588_FLAG.stage = _stage;
+        const _msg = ['', '恶魔旗越过第一道战壕！', '恶魔旗突破第二道战壕！',
+                      '恶魔旗逼近铁丝网！', '恶魔旗已到阵地前沿 —— 快拦住旗手！'][_stage];
+        try { floatText(_msg, '#ffd21f'); } catch (e) {}
+        try { setHint(_msg + '　旗手位置 X ' + Math.round(c.x) + ' / Z ' + Math.round(c.z)); } catch (e) {}
+      }
+    }
   }
   // 【fix580】旗位高亮脉冲：外敌一旦摸到这个圈就判阵地失守，白天/夜里都要看得见
   const gl = F.guardGlow;
@@ -14096,6 +14204,18 @@ function nearestInvFoe(x, z, maxD) {
     const dx = c.x - x, dz = c.z - z, d2 = dx * dx + dz * dz;
     if (d2 < bd) { bd = d2; best = { x: c.x, z: c.z, isCop: true, cop: c }; }
   }
+  // 【fix588】用户："敌人也可以打军方的飞机和坦克" —— 原来 nearestInvFoe 只扫人和警察，
+  // milHeli / milTank 是独立对象，外敌和异族载具根本不知道它们存在。补成统一目标包装。
+  try {
+    if (typeof milHeli !== 'undefined' && milHeli) {
+      const dx = milHeli.x - x, dz = milHeli.z - z, d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = { x: milHeli.x, z: milHeli.z, y: milHeli.y, isMilHeli: true, o: milHeli }; }
+    }
+    if (typeof milTank !== 'undefined' && milTank && !milTank.exploded) {
+      const dx = milTank.x - x, dz = milTank.z - z, d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = { x: milTank.x, z: milTank.z, y: milTank.y, isMilTank: true, o: milTank }; }
+    }
+  } catch (e) {}
   return best;
 }
 function nearestNonInvader(x, z, maxD) {
@@ -14111,6 +14231,16 @@ function cleanupInvasion() {
   invasionActive = false;
   invRespawnAtFlag = false;
   invRespawnGuardUntil = 0;
+  // 【fix588】战场限时补给与强化不跨任务残留：没拾完的包直接消失，手上的奇袭武器退回原武器。
+  try { inv588RemovePickups(); } catch (e) {}
+  try {
+    if (currentWeapon === 'magic') {
+      const back = INV588_BUFF.magicPrev && WEAPONS[INV588_BUFF.magicPrev] ? INV588_BUFF.magicPrev : 'fist';
+      equipWeapon(back);
+    }
+    const _mi = ownedWeapons.indexOf('magic'); if (_mi >= 0) ownedWeapons.splice(_mi, 1);
+    INV588_BUFF.atkT = 0; INV588_BUFF.defT = 0; INV588_BUFF.magicT = 0; INV588_BUFF.magicPrev = null;
+  } catch (e) {}
   // 【fix575】入侵结束清掉军方支援载具（直升机/坦克），避免它们失去外敌目标后继续追玩家
   try { if (typeof clearMilHeli === 'function') clearMilHeli(); } catch (e) {}
   try { if (typeof clearMilTank === 'function') clearMilTank(); } catch (e) {}
@@ -14320,6 +14450,23 @@ function spawnInvaderAt(x, z, wp) {
   const gy = terrainHeight(x, z);
   g.position.set(x, gy, z);
   g.rotation.y = Math.atan2(-x, -z);
+  // 【fix588·2026-11-28·用户："把敌方士兵的最外围弄一圈黄边，这样更好确认"】
+  // 每个外敌脚下加一圈发光黄环 + 腰部一条细黄带。只加 2 个 Mesh/人，桌面 50 / 手机 34
+  // 人也就 100 个轻量 BasicMaterial 物件，不碰灯光池，手机帧率不受影响。
+  try {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.62, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffd21f, transparent: true, opacity: 0.9,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
+    );
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.07; g.add(ring);
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.44, 0.44, 0.14, 12, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffd21f, transparent: true, opacity: 0.72,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
+    );
+    band.position.y = 1.05; g.add(band);
+  } catch (e) {}
   scene.add(g);
   const v = {
     group: g, x: x, z: z, angle: g.rotation.y,
@@ -14338,9 +14485,121 @@ function spawnInvaderAt(x, z, wp) {
   invasionSpawned++;
   return v;
 }
+// ========== 【fix588】战场限时补给：血包 / 体力包 / 神奇武器 / 攻防强化 ==========
+// 用户："战场上可以增加一些元素，比如血包或者体力包，或者强力武器什么的……时间过了他们就要消失。"
+// 这里用独立的轻量小模型 + 走近自动拾取，不进商店/背包，也不写存档；任务结束统一清掉。
+var INV588_PICKUP_SPOTS = [
+  { k: 'medkit',  x: -62,  z: -328 }, { k: 'stamkit', x: 58,   z: -334 },
+  { k: 'magic',   x: 0,    z: -372 }, { k: 'atk',     x: -118, z: -414 },
+  { k: 'def',     x: 118,  z: -416 }, { k: 'medkit',  x: -18,  z: -462 },
+  { k: 'stamkit', x: 96,   z: -496 }
+];
+var INV588_PICKUP_COLOR = { medkit: 0x4dff7a, stamkit: 0x5cc8ff, magic: 0xff57ff, atk: 0xff5a3c, def: 0xffd54a };
+var INV588_PICKUP_NAME = { medkit: '血包', stamkit: '体力包', magic: '奇袭万花筒', atk: '攻击强化', def: '防御强化' };
+function inv588RemovePickups() {
+  for (const p of INV588_PICKUPS) {
+    try { scene.remove(p.group); } catch (e) {}
+  }
+  INV588_PICKUPS.length = 0;
+  INV588_PICKUP_T = 0;
+}
+function inv588MakePickup(kind, x, z) {
+  const gy = terrainHeight(x, z);
+  const g = new THREE.Group(); g.position.set(x, gy + 0.9, z);
+  const col = INV588_PICKUP_COLOR[kind] || 0xffffff;
+  try {
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 0),
+      new THREE.MeshBasicMaterial({ color: col, fog: false }));
+    g.add(core);
+    const halo = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.96, 20),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.65,
+        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    halo.rotation.x = -Math.PI / 2; halo.position.y = -0.78; g.add(halo);
+  } catch (e) {}
+  scene.add(g);
+  const p = { kind: kind, x: x, z: z, group: g, life: 70, t: Math.random() * 6 };
+  INV588_PICKUPS.push(p);
+  return p;
+}
+function inv588SpawnPickups() {
+  inv588RemovePickups();
+  for (const s of INV588_PICKUP_SPOTS) inv588MakePickup(s.k, s.x, s.z);
+}
+function inv588ApplyPickup(kind) {
+  const nm = INV588_PICKUP_NAME[kind] || '补给';
+  if (kind === 'medkit') { player.hp = player.maxHp; try { floatText('生命已回满', '#7dff9b'); } catch (e) {} }
+  else if (kind === 'stamkit') { player.stamina = player.maxStamina; try { floatText('体力已回满', '#8fd6ff'); } catch (e) {} }
+  else if (kind === 'atk') {
+    INV588_BUFF.atkT = 30; try { floatText('攻击强化 · 30秒', '#ff9a6b'); } catch (e) {}
+  } else if (kind === 'def') {
+    INV588_BUFF.defT = 30; try { floatText('防御强化 · 30秒', '#ffe06b'); } catch (e) {}
+  } else if (kind === 'magic') {
+    INV588_BUFF.magicT = 25;
+    if (currentWeapon !== 'magic') INV588_BUFF.magicPrev = currentWeapon;
+    if (ownedWeapons.indexOf('magic') < 0) ownedWeapons.push('magic');
+    try { equipWeapon('magic'); } catch (e) {}
+    try { floatText('奇袭万花筒 · 25秒', '#ff8cff'); } catch (e) {}
+  }
+  try { sfx('coin'); } catch (e) {}
+  try { setHint('拾取 ' + nm + (kind === 'magic' || kind === 'atk' || kind === 'def' ? '，限时生效，到期自动消失' : '')); } catch (e) {}
+}
+function inv588TickPickups(dt) {
+  if (!invasionActive) return;
+  for (let i = INV588_PICKUPS.length - 1; i >= 0; i--) {
+    const p = INV588_PICKUPS[i];
+    p.life -= dt; p.t += dt;
+    if (p.group) {
+      p.group.position.y = terrainHeight(p.x, p.z) + 0.9 + Math.sin(p.t * 2.4) * 0.18;
+      p.group.rotation.y += dt * 1.3;
+      if (p.group.children[0]) p.group.children[0].rotation.x += dt * 1.6;
+    }
+    const near = Math.hypot(person.position.x - p.x, person.position.z - p.z);
+    if (near < 2.4 || p.life <= 0) {
+      if (near < 2.4) inv588ApplyPickup(p.kind);
+      try { scene.remove(p.group); } catch (e) {}
+      INV588_PICKUPS.splice(i, 1);
+    }
+  }
+  // 每 35 秒补一次，保证长时间战斗不会场上空空如也
+  INV588_PICKUP_T -= dt;
+  if (INV588_PICKUP_T <= 0) {
+    INV588_PICKUP_T = 35;
+    const s = INV588_PICKUP_SPOTS[Math.floor(Math.random() * INV588_PICKUP_SPOTS.length)];
+    if (INV588_PICKUPS.length < 10) inv588MakePickup(s.k, s.x + (Math.random() - 0.5) * 12, s.z + (Math.random() - 0.5) * 12);
+  }
+}
+function inv588TickBuffs(dt) {
+  if (INV588_BUFF.atkT > 0) {
+    INV588_BUFF.atkT = Math.max(0, INV588_BUFF.atkT - dt);
+    if (INV588_BUFF.atkT === 0) { try { floatText('攻击强化结束', '#bbbbbb'); } catch (e) {} }
+  }
+  if (INV588_BUFF.defT > 0) {
+    INV588_BUFF.defT = Math.max(0, INV588_BUFF.defT - dt);
+    if (INV588_BUFF.defT === 0) { try { floatText('防御强化结束', '#bbbbbb'); } catch (e) {} }
+  }
+  if (INV588_BUFF.magicT > 0) {
+    INV588_BUFF.magicT = Math.max(0, INV588_BUFF.magicT - dt);
+    if (INV588_BUFF.magicT === 0) {
+      if (currentWeapon === 'magic') {
+        const back = INV588_BUFF.magicPrev && WEAPONS[INV588_BUFF.magicPrev] ? INV588_BUFF.magicPrev : 'fist';
+        try { equipWeapon(back); } catch (e) { currentWeapon = back; }
+      }
+      const i = ownedWeapons.indexOf('magic'); if (i >= 0) ownedWeapons.splice(i, 1);
+      INV588_BUFF.magicPrev = null;
+      try { floatText('奇袭万花筒已到期', '#bbbbbb'); } catch (e) {}
+    }
+  }
+}
+function inv588AtkMul() { return INV588_BUFF.atkT > 0 ? 1.5 : 1; }
+function inv588DefBonus() { return INV588_BUFF.defT > 0 ? 35 : 0; }
+
 function spawnInvasionForce(q) {
   cleanupInvasion();
   invasionActive = true; invasionTick = 0;
+  // 【fix588】每场重置旗手关口播报与限时补给；上一次任务的强化不继承到新战场。
+  INV588_FLAG.stage = 0; INV588_FLAG.x = INV_FLAGS.cityPos.x; INV588_FLAG.z = INV_FLAGS.demonHome.z;
+  INV588_BUFF.atkT = 0; INV588_BUFF.defT = 0; INV588_BUFF.magicT = 0;
+  try { inv588SpawnPickups(); } catch (e) {}
   // 【fix576b】两种形态：
   //   defend（默认）：外敌从战场最北（z=-400）缓缓压过来，玩家守；
   //   attack（阵地失守后）：外敌已经占住我方前沿（铁丝网—碉堡一线），玩家从南往北打回去。
@@ -14461,8 +14720,11 @@ function spawnInvasionForce(q) {
     if (_civSpot.trench) pp.z = invTrenchZ(INV_TRENCH_Z[3], pp.x) + (i % 2 ? 0.7 : -0.7);
     clampCity(pp);
     const x = pp.x, z = pp.z;
-    const clanIdx = i % CIVILIAN_CLAN_N;
-    const civColor = CIVILIAN_CLAN_COLORS[clanIdx];
+    // 【fix588】用户："前来支援的市民里不要有红色市民，不好辨认" ——
+    // 原来的 7 色轮里第 2 个是深红，正好和外敌的红色阵营撞色。支援市民改用冷色/绿紫/灰棕轮转。
+    const _civPal = [0x3498db, 0x16a085, 0x8e44ad, 0xf06292, 0x607d8b, 0x795548];
+    const clanIdx = i % _civPal.length;
+    const civColor = _civPal[clanIdx];
     const g = makeHuman(civColor, false, {
       uniformColor: civColor, skinColor: civColor,
       clothColor: civColor, pantColor: civColor, shoeColor: civColor
@@ -14480,7 +14742,8 @@ function spawnInvasionForce(q) {
       phase: i, punchAnim: 0, punchHand: 0, armed: true,
       ammo: 0, maxAmmo: 0, chaseMode: 'run',
       // 复用 isInvSupport 让三方统一享有关军互保护（damageResident / friendlyFire / 子弹过滤）
-      isInvSupport: true, isCivilVolunteer: true, noRespawn: true
+      isInvSupport: true, isCivilVolunteer: true, noRespawn: true,
+      civColor: civColor   // 【fix588】便于验证支援市民不再出现红色撞色
     };
     invMarkFlank(cv, _civSpot, 'civil', _attack);
     INV_SUPPORT.push(cv); residents.push(cv);
@@ -14572,6 +14835,12 @@ function failInvByFlagCapture(q) {
   if (!q || q.state !== 'active' || q.invMode === 'attack' || !invasionActive) return false;
   if (invFlagCutscene || invWinCutscene || (typeof PROGRESS !== 'undefined' && PROGRESS && PROGRESS.invLost)) return false;
   try { PROGRESS.invLost = true; saveGame(); } catch (e) {}
+  // 【fix588·2026-11-28·用户："如果阵地失守了，玩家要被扣 1000 元"】
+  // 欠债式扣款：钱不够就扣到 0，下次有钱不会被追债（和游戏里其他罚款口径一致）。
+  const _fine588 = Math.min(1000, Math.max(0, gold));
+  gold -= _fine588;
+  try { floatText('- ' + _fine588 + ' 金币 · 阵地失守罚款', '#ffd700'); } catch (e) {}
+  try { setHint('阵地失守！扣除 ' + _fine588 + ' 元 —— 下次接取收复阵地任务'); } catch (e) {}
   _invLostOnDeath = false;
   invRespawnAtFlag = false;
   invRespawnGuardUntil = 0;
@@ -14583,6 +14852,8 @@ function updateInvasion(dt, q) {
   // 【fix574b】部署面板还开着时不刷兵（玩家还没点"开始阻击"）
   if (invDeployOpen) return;
   if (!invasionActive) { spawnInvasionForce(q); return; }
+  // 【fix588】战场补给拾取 + 限时强化倒计时都在任务帧里推进，暂停/部署面板时不流逝。
+  try { inv588TickPickups(dt); inv588TickBuffs(dt); } catch (e) {}
   const px = (state === 'drive' && currentCar) ? currentCar.x : person.position.x;
   const pz = (state === 'drive' && currentCar) ? currentCar.z : person.position.z;
   // 【fix576b】举旗手：每 0.6s 重挑最前排的活人扛恶魔旗（扛旗的被打死就换下一个）
@@ -14625,7 +14896,10 @@ function updateInvasion(dt, q) {
     // 原来 _pd < _fd + 12 让外敌即使已经锁定了市民/警察，只要玩家再近 12m 内就改打玩家，
     // 于是一群敌人追着玩家跑。现在必须**没有正在交战的目标**才允许把玩家当目标。
     const _engageFoe = !!_foe && _fd <= 70;
-    const _playerTgt = (_pd < 60 && !_engageFoe);
+    // 【fix588】用户："为什么我会在城市内部看到入侵者，他们不应该只在战场吗？" ——
+    // 原来的外敌只要 60m 内没有友军就追玩家，玩家退回城里仍一路追出战场。
+    // 现在玩家必须本人也在战场内才会成为目标；人在城里时敌人继续扑城市旗/关口。
+    const _playerTgt = (_pd < 60 && !_engageFoe && inInvField(px, pz, 8));
     const tgt = _playerTgt ? { x: px, z: pz, player: true } : (_engageFoe ? _foe : null);
     const _defendFlag = q.invMode !== 'attack' && !(typeof PROGRESS !== 'undefined' && PROGRESS && PROGRESS.invLost);
     const _flag = (INV_FLAGS && INV_FLAGS.cityPos) ? INV_FLAGS.cityPos : { x: 0, z: -311 };
@@ -14638,6 +14912,8 @@ function updateInvasion(dt, q) {
     if (!_noTgt) { tx = tgt.x; tz = tgt.z; }
     else if (_defendFlag) { tx = _flag.x + (v._flagLane || 0); tz = _flag.z + 1.2; }
     else { tx = px + (v._flagLane || 0); tz = pz; }   // 进攻战：直扑玩家所在方向
+    // 【fix588】目标点夹回战场：玩家跑到城南、军方载具停在南沿时，敌人压到边界就停，不追出战场。
+    const _tc = inv588Clamp({ x: tx, z: tz }, 2); tx = _tc.x; tz = _tc.z;
     const dx = tx - v.x, dz = tz - v.z, d = Math.hypot(dx, dz) || 1;
     v.angle = Math.atan2(dx, dz); v.group.rotation.y = v.angle;
     // 【fix579·2026-11-26·用户："动作还是很僵硬，有的站着不动，开始之后必须往前冲，
@@ -14701,7 +14977,10 @@ function updateInvasion(dt, q) {
       const moved = Math.hypot(v.x - bx, v.z - bz);
       if (!ok || moved < spd * dt * 0.18) {
         v._stuckT = (v._stuckT || 0) + dt;
-        if (v._stuckT > 0.45) {
+        if (v._stuckT > 0.35) {
+          // 【fix588】卡住就必跳：原来的 0.45s 只触发切线绕行，铁丝网/沙袋端头绕不出去，
+          // 用户看到的就是"一直卡在那跑步"。现在同步强制起跳，跳过去后再恢复绕行。
+          inv588Jump(v);
           v._detourT = 1.3;
           v._detourSide = -(v._detourSide || v._side || 1);
           v._stuckT = 0;
@@ -14709,6 +14988,9 @@ function updateInvasion(dt, q) {
       } else {
         v._stuckT = 0;
       }
+      // 【fix588】所有外敌移动后都夹回战场，杜绝追玩家追进城市内部。
+      inv588Clamp(v, 1);
+      if (v.group) { v.group.position.x = v.x; v.group.position.z = v.z; }
       if (v._detourT > 0) {
         v._detourT -= dt;
         const ex = -dz / d * v._detourSide, ez = dx / d * v._detourSide;
@@ -14746,25 +15028,18 @@ function updateInvasion(dt, q) {
         sfxNear('shoot', v.x, v.z, 60);
         // 【fix586】打玩家用醒目的红色 hostile 弹道 + 更长驻留，避免亮色地面/天空里
         // 看不见黄色曳光弹却已经掉血；打其他目标保持原来的普通弹道。
+        // 【fix588】外敌打市民/警察/军方也用醒目的红色 hostile 弹道，方便看清"谁在打谁"。
         spawnTracer(v.x + dx / d * 1.2, mzY, v.z + dz / d * 1.2, tx,
           tgt.player ? (person.position.y + 1.1) : 1.0, tz,
-          tgt.player ? ('hostile:' + (v.ranged || 'rifle')) : v.ranged,
-          tgt.player ? 0.55 : undefined);
+          'hostile:' + (v.ranged || 'rifle'),
+          tgt.player ? 0.55 : 0.4);
         // 枪口火光 + 火箭筒尾焰，让"开枪"一眼看得见
         spawnBurst(v.x + dx / d * 1.3, v.z + dz / d * 1.3,
           (_heavy || v.weaponKey === 'minigun') ? 0xff8833 : 0xffff88, _heavy ? 7 : 4);
       }
-      if (tgt.player) npcShotPlayer(_dmg, v.x, v.z, _melee ? 'melee' : (v.ranged || 'pistol'));
-      else if (tgt) {
-        // 【fix576d】异族现在真的会打死市民/警察：市民走 killResident，警察走 hitCop('npc')
-        if (tgt.isCop) {
-          try { hitCop(tgt.cop || tgt, _dmg, 'npc'); } catch (e) {}
-        } else if (tgt.hp !== undefined) {
-          tgt.hp -= _dmg;
-          spawnBurst(tgt.x, tgt.z, 0xff4422, 3);
-          if (tgt.hp <= 0) killResident(tgt, v);
-        }
-      }
+      // 【fix588】统一走 inv588DamageTarget：玩家/市民/警察/军方飞机/军方坦克都能被外敌打到，
+      // 不再只有 resident 和 cop 两条分支（原来军方直升机/坦克挨多少枪都不会掉血）。
+      inv588DamageTarget(tgt, _dmg, _melee ? 'melee' : (v.ranged || 'pistol'), v.x, v.z, v);
     }
   }
   // 【fix580】夺旗判定：防守战只要有一个活着的外敌摸进城市旗 7m 圈，立刻判负。
@@ -14805,22 +15080,19 @@ function updateInvasion(dt, q) {
       // 重装车：一发炮弹，命中点炸开
       tv.shootCd = 3.0 + Math.random() * 0.8;
       sfxNear('boom', tv.x, tv.z, 110);
+      // 【fix588】红色弹道 + 统一伤害目标（军方飞机/坦克也能被外敌重锤击落）
       spawnTracer(tv.x, gy0, tv.z, tgt.x, tgt.player ? (person.position.y + 1.1) : 1.0, tgt.z,
-        tgt.player ? 'hostile:rpg' : 'rpg', tgt.player ? 0.55 : undefined);
+        'hostile:rpg', tgt.player ? 0.55 : 0.4);
       spawnBurst(tv.x, tv.z, 0xffaa44, 8);
       try { spawnFireball(tgt.x, terrainHeight(tgt.x, tgt.z) + 1.0, tgt.z, 0.9, 4.0, 0.4, 0xffb066); } catch (e) {}
-      if (tgt.player) npcShotPlayer(26, tv.x, tv.z, 'rpg');
-      else if (tgt.isCop) { try { hitCop(tgt.cop || tgt, 30, 'npc'); } catch (e) {} }
-      else if (tgt.hp !== undefined) { tgt.hp -= 30; spawnBurst(tgt.x, tgt.z, 0xff6622, 8); if (tgt.hp <= 0) killResident(tgt, 'npc'); }
+      inv588DamageTarget(tgt, 30, 'rpg', tv.x, tv.z, tv);
     } else {
       tv.shootCd = 1.1 + Math.random() * 0.4;
       sfxNear('shoot', tv.x, tv.z, 55);
       spawnTracer(tv.x, gy0, tv.z, tgt.x, tgt.player ? (person.position.y + 1.1) : 1.0, tgt.z,
-        tgt.player ? 'hostile:rifle' : 'rifle', tgt.player ? 0.55 : undefined);
+        'hostile:rifle', tgt.player ? 0.55 : 0.4);
       spawnBurst(tv.x, tv.z, 0xffff88, 4);
-      if (tgt.player) npcShotPlayer(9, tv.x, tv.z, 'rifle');
-      else if (tgt.isCop) { try { hitCop(tgt.cop || tgt, 9, 'npc'); } catch (e) {} }
-      else if (tgt.hp !== undefined) { tgt.hp -= 9; if (tgt.hp <= 0) killResident(tgt, 'npc'); }
+      inv588DamageTarget(tgt, 9, 'rifle', tv.x, tv.z, tv);
     }
   }
   // 【fix577】侧翼部队先沿战场边缘推进到敌后，到位后才交回正常索敌
@@ -16686,7 +16958,11 @@ const WEAPONS = {
   rpg4:   { name: '四联火箭筒', type: 'gun',   dmg: 58, range: 200,  price: 20000, auto: false, ammo: 'rocket', fireCd: 2.2, singleFireCd: 1.1, mag: 4, reload: 3.2, bulletSpeed: 55,  aoe: true, salvo: true, icon: '🚀', pose: 'rpg',
     desc: '🚀 四联装填，双击「齐发」按钮切换：连发模式点一下打出去 1 发，齐发模式一次 4 发齐射、覆盖一片。每一发都是范围爆炸，适合清场。' },
   // 【2026-10-13】加特林：高射速转管机枪，弹链 100 发（7.62mm），靠持续泼洒火力压制。
-  minigun:{ name: '加特林',   type: 'gun',   dmg: 11,  range: 135,  price: 15000, auto: true,  ammo: '762',   fireCd: 0.06, mag: 100, reload: 3.0, bulletSpeed: 220, icon: '🔫', pose: 'rifle' }
+  minigun:{ name: '加特林',   type: 'gun',   dmg: 11,  range: 135,  price: 15000, auto: true,  ammo: '762',   fireCd: 0.06, mag: 100, reload: 3.0, bulletSpeed: 220, icon: '🔫', pose: 'rifle' },
+  // 【fix588】战场限时"神奇武器"：不占商店、不耗弹药，一次射击同时喷出多种弹道。
+  magic:  { name: '奇袭万花筒', type: 'gun', dmg: 34, range: 180, price: 0, auto: true,
+            fireCd: 0.09, magic: true, model: 'rifle', icon: '✨', pose: 'rifle',
+            desc: '战场限时武器：不消耗弹药，一次射出步枪、霰弹、加特林与火箭弹的混合火力。' }
 };
 // 命中部位倍率：头 2.5 / 身 1.0 / 腿 0.6（狙击枪 oneShot 时忽略倍率，见 shoot()）
 const ZONE_MULT = { head: 2.5, body: 1.0, leg: 0.6 };
@@ -17465,7 +17741,7 @@ function achFolkSeen(name) {
 function achCheckCollections() {
   try {
     var allW = true, wk;
-    for (wk in WEAPONS) if (ownedWeapons.indexOf(wk) < 0) { allW = false; break; }
+    for (wk in WEAPONS) { if (wk === 'magic') continue; if (ownedWeapons.indexOf(wk) < 0) { allW = false; break; } }   // 【fix588】限时战场武器不算永久收藏
     if (allW) achUnlock('weaponLover');
   } catch (e) {}
   try {
@@ -17778,7 +18054,8 @@ function hurtPlayer(n, byCop, fromUnit) {
     floatText(currentCar.isTank ? '装甲挡下了伤害' : '机身挡下了伤害', '#8fd6ff');
     return;
   }
-  const dmg = Math.max(1, Math.round(n * (1 - defReduction(player.def))));
+  // 【fix588】战场防御强化包：30 秒内临时 +35 防御，不写进玩家永久属性。
+  const dmg = Math.max(1, Math.round(n * (1 - defReduction(player.def + inv588DefBonus()))));
   player.hp = Math.max(0, player.hp - dmg);
   regenCd = 3;   // 受伤后延迟几秒再开始回血
   sfx('hurt');
@@ -21118,6 +21395,15 @@ function collideNpc(p, r, self, feetY) {
 // 依次尝试：正前方 → 左右各偏 55° → 左右各偏 90°。只要有一档能实际走出 35% 的位移就用它。
 // 原来所有 NPC（外敌、市民义勇、军方、警察）都是"算出方向 → 直接 collideNpc → 被墙推回来"，
 // 位移为 0 但朝向还在转，看上去就是站在原地抽搐、永远到不了目标。
+// 【fix588】外敌/我方士兵"遇障仍只会原地跑"：老逻辑只要任意方向挪出 22% 位移就把
+// _navBlockT 清零，实际挪的是沿铁丝网横滑的切线，离目标没近一步。现在按"朝目标方向的投影"
+// 计阻塞，横滑不再清零；卡满 0.55m 必起跳，跳高 2.6m 足以越过沙袋/铁丝网。
+function inv588Jump(r) {
+  if (!r || (r._jumpCd || 0) > 0 || (r._jumpT || 0) > 0) return false;
+  r._jumpT = 0.8; r._jumpCd = 1.5; r._navBlockT = 0;
+  if (r.group && r.group.userData) r.group.userData._jumpArc = 0.18;
+  return true;
+}
 function npcAdvance(r, ux, uz, dist) {
   if (!(dist > 0)) return false;
   const len = Math.hypot(ux, uz) || 1;
@@ -21128,10 +21414,10 @@ function npcAdvance(r, ux, uz, dist) {
   let _jumpFeetY = undefined;
   if (r._jumpCd > 0) r._jumpCd -= 1 / 60;
   if ((r._jumpT || 0) > 0) {
-    r._jumpT -= 1 / 60;   // 跳一次约 0.75 秒（由调用帧驱动，够跨过 6m 宽的铁丝网段）
-    const jp = 1 - Math.max(0, r._jumpT) / 0.75;          // 0→1
+    r._jumpT -= 1 / 60;   // 跳一次约 0.8 秒（由调用帧驱动，够跨过 6m 宽的铁丝网段）
+    const jp = 1 - Math.max(0, r._jumpT) / 0.8;           // 0→1
     const arc = Math.sin(Math.min(1, jp) * Math.PI);      // 抛物线高度
-    _jumpFeetY = terrainHeight(r.x, r.z) + 0.2 + arc * 2.0;
+    _jumpFeetY = terrainHeight(r.x, r.z) + 0.2 + arc * 2.6;
     if (r.group) { r.group.position.y = _jumpFeetY; if (r.group.userData) r.group.userData._jumpArc = arc; }
     r._jumpArc = arc;
   } else if (r._jumpArc) {
@@ -21159,26 +21445,26 @@ function npcAdvance(r, ux, uz, dist) {
     // 【fix585】跳跃时传抬高 feetY，矮障碍不再挡路
     collideNpc(p, 0.42, r, _jumpFeetY); clampCity(p);
     const moved = Math.hypot(p.x - r.x, p.z - r.z);
+    const forward = (p.x - r.x) * ux + (p.z - r.z) * uz;
     if (moved > dist * 0.22) {
       r.x = p.x; r.z = p.z;
       // 【fix583/585】同步脚底高度到地形；跳跃中保留抛物线抬升，落地后回到地形
       const _ny = _jumpFeetY !== undefined ? _jumpFeetY : terrainHeight(p.x, p.z);
       if (r.group) { r.group.position.x = p.x; r.group.position.y = _ny; r.group.position.z = p.z; }
-      r._navBlockT = 0;
+      // 【fix588】沿障碍物横滑不算脱困：只有真的朝目标前进才清零阻塞计时
+      r._navBlockT = forward > dist * 0.12 ? 0 : (r._navBlockT || 0) + dist;
       return true;
     }
   }
-  // 【fix585】九档全失败 → 起跳越过铁丝网/沙袋/战壕：这一帧就带着抬高的 feetY
+  // 【fix585/588】九档全失败 → 起跳越过铁丝网/沙袋/战壕：这一帧就带着抬高的 feetY
   // 朝目标方向硬穿一次（矮障碍被忽略，高大建筑仍挡）。跳跃期间会连续多帧走这条路。
   if (!(_jumpFeetY > 0)) {
     r._navBlockT = (r._navBlockT || 0) + dist;
-    // 累积被挡位移超过 1.2m 就起跳，避免一碰到小石子就跳
-    if (r._navBlockT > 1.2 && !(r._jumpCd > 0)) {
-      r._jumpT = 0.75; r._jumpCd = 2.2; r._navBlockT = 0;
-    }
+    // 【fix588】0.55m（原来 1.2m）就起跳；人群里被挤住也能跳出来
+    if (r._navBlockT > 0.55) inv588Jump(r);
   }
   if ((r._jumpT || 0) > 0) {
-    const jy = terrainHeight(r.x, r.z) + 0.2 + Math.sin(Math.min(1, 1 - r._jumpT / 0.75) * Math.PI) * 2.0;
+    const jy = terrainHeight(r.x, r.z) + 0.2 + Math.sin(Math.min(1, 1 - r._jumpT / 0.8) * Math.PI) * 2.6;
     const p = { x: r.x + ux * dist * 1.6, z: r.z + uz * dist * 1.6 };
     collideNpc(p, 0.42, r, jy); clampCity(p);
     if (Math.hypot(p.x - r.x, p.z - r.z) > dist * 0.1) {
@@ -24806,7 +25092,7 @@ function attack() {
     punchHand = 1 - punchHand;   // 左右交替出拳
     sfx(currentWeapon === 'fist' ? 'punch' : 'swing');
     spawnBurst(px + fx * 1.2, pz + fz * 1.2, 0xffffff, 4);   // 拳风
-    const dmg = w.dmg * player.meleeAtk;
+    const dmg = w.dmg * player.meleeAtk * inv588AtkMul();   // 【fix588】攻击强化包只影响本次伤害
     for (const r of residents) {
       if (!r.alive) continue;
       const dx = r.x - px, dz = r.z - pz, d = Math.hypot(dx, dz);
@@ -24924,7 +25210,60 @@ window.__colStats = function () {
 };
 window.__fxCar = function () { try { const c = cars.find(v => !v.exploded); if (!c) return 'no car'; explodeCar(c); return 'ok @' + Math.round(c.x) + ',' + Math.round(c.z); } catch (e) { return String(e); } };
 
+// 【fix588】奇袭万花筒：一次按下同时喷 7 条弹道（步枪/霰弹/加特林/火箭），
+// 不消耗弹药、不穿墙（hasLineOfSight 兜底）、不打友军（damageResident 内部 invPlayerImmune 兜底）。
+function inv588MagicVolley(w) {
+  const aim = aimDirection();
+  const px = person.position.x, pz = person.position.z, my = (person.position.y || 0) + 1.35;
+  const baseA = Math.atan2(aim.x, aim.z);
+  const specs = [
+    { k: 'rifle',   d: 20, s: -0.075, r: 170, rkt: false },
+    { k: 'smg',     d: 13, s: -0.050, r: 140, rkt: false },
+    { k: 'minigun', d: 11, s: -0.025, r: 150, rkt: false },
+    { k: 'rifle',   d: 20, s:  0.000, r: 180, rkt: false },
+    { k: 'shotgun', d: 26, s:  0.025, r: 95,  rkt: false },
+    { k: 'minigun', d: 11, s:  0.050, r: 150, rkt: false },
+    { k: 'rocket',  d: 48, s:  0.075, r: 185, rkt: true  }
+  ];
+  for (const sp of specs) {
+    const a = baseA + sp.s + (Math.random() - 0.5) * 0.022;
+    const dx = Math.sin(a), dz = Math.cos(a);
+    let travel = sp.r * (0.82 + Math.random() * 0.18);
+    let hv = null, hd = travel;
+    for (const v of INVADERS) {
+      if (!v.alive || v.down) continue;
+      const ox = v.x - px, oz = v.z - pz, t = ox * dx + oz * dz;
+      if (t <= 0 || t >= hd) continue;
+      if (Math.abs(ox * dz - oz * dx) > 2.1) continue;
+      if (!hasLineOfSight(px, pz, v.x, v.z, null)) continue;
+      hv = v; hd = t;
+    }
+    const tx = hv ? hv.x : px + dx * travel, tz = hv ? hv.z : pz + dz * travel;
+    const ty = terrainHeight(tx, tz) + 1.1;
+    spawnTracer(px + dx * 0.6, my, pz + dz * 0.6, tx, ty, tz, sp.k, sp.rkt ? 0.5 : 0.34);
+    spawnBurst(px + dx * 1.0, pz + dz * 1.0, sp.rkt ? 0xff9944 : 0xffee88, sp.rkt ? 5 : 2, my);
+    const flight = Math.max(0.04, Math.min(0.9, hd / 210));
+    queueBullet(tx, ty, tz, flight, function () {
+      try {
+        spawnBurst(tx, tz, 0xffdd66, sp.rkt ? 18 : 5);
+        if (sp.rkt) { try { spawnFireball(tx, ty + 0.5, tz, 0.9, 4.2, 0.4, 0xffaa44); } catch (e) {} }
+        const R = sp.rkt ? 6.5 : 3.2;
+        const dmg = sp.d * inv588AtkMul();
+        for (const v of INVADERS) {
+          if (!v.alive || v.down) continue;
+          const dd = Math.hypot(v.x - tx, v.z - tz);
+          if (dd > R) continue;
+          try { damageResident(v, Math.round(dmg * (1 - dd / (R * 1.6))), 'player', person); } catch (e) {}
+        }
+      } catch (e) {}
+    });
+  }
+}
+
 function shoot(w, count) {
+  // 【fix588】限时神奇武器不耗弹药，一次按键喷出多口径混合弹幕，走独立结算，
+  // 后面的普通弹道逻辑原样保留给其他武器，避免把已调好的爆头/穿墙规则改坏。
+  if (w && w.magic) { inv588MagicVolley(w); return; }
   // 【fix149】在军事基地里开枪 → 全部警卫立刻追打
   try { if (inMilitaryBase(person.position.x, person.position.z)) alertBaseGuards(45); } catch (e) {}
   // 【2026-10-21·fix36 用户反馈修正】弹道水平方向 = **准星方向**（与 attack() 保持一致）。
@@ -25147,7 +25486,7 @@ function shoot(w, count) {
       const ptt = bulletTravelTime(w, pd);
       spawnTracer(px + dx * 0.5, muzzleY, pz + dz * 0.5, hx, hy, hz, currentWeapon, ptt || undefined);
       if (r.best) {
-        const dmg = zoneDamage(r.best, w.dmg * player.rangedAtk);
+        const dmg = zoneDamage(r.best, w.dmg * player.rangedAtk * inv588AtkMul());
         const hit = r.best;
         if (ptt > 0) queueBullet(hx, hy, hz, ptt, () => { spawnBurst(hit.o.x, hit.o.z, 0xffcc55, 5, hy); applyBulletHit(hit, dmg); });
         else applyBulletHit(hit, dmg);
@@ -25206,7 +25545,7 @@ function shoot(w, count) {
     spawnTracer(px + fx * 0.5, muzzleY, pz + fz * 0.5, farX, shotY(farX, farZ, pdFar), farZ, currentWeapon, ttl || undefined);
     for (const hit of hits) {
       const hd = Math.hypot(hit.o.x - px, hit.o.z - pz);
-      const dmg = zoneDamage(hit, w.dmg * player.rangedAtk);
+      const dmg = zoneDamage(hit, w.dmg * player.rangedAtk * inv588AtkMul());
       const hy2 = shotY(hit.o.x, hit.o.z, hd);
       const tt = bulletTravelTime(w, hd);
       if (tt > 0) queueBullet(hit.o.x, hy2, hit.o.z, tt, () => { spawnBurst(hit.o.x, hit.o.z, 0xffcc55, 5, hy2); applyBulletHit(hit, dmg); });
@@ -25231,7 +25570,7 @@ function shoot(w, count) {
   const stt = bulletTravelTime(w, sdist);
   spawnTracer(px + fx * 0.5, muzzleY, pz + fz * 0.5, hx, hy, hz, currentWeapon, stt || undefined);
   if (r.best) {
-    const dmg = zoneDamage(r.best, w.dmg * player.rangedAtk);   // 爆头 ×2.5，打腿 ×0.6
+    const dmg = zoneDamage(r.best, w.dmg * player.rangedAtk * inv588AtkMul());   // 爆头 ×2.5，打腿 ×0.6
     const hit = r.best;
     if (stt > 0) queueBullet(hx, hy, hz, stt, () => { spawnBurst(hit.o.x, hit.o.z, 0xffcc55, 5, hy); applyBulletHit(hit, dmg); });
     else applyBulletHit(hit, dmg);
@@ -25251,7 +25590,7 @@ function rocketImpact(w, shotBest, hx, hz, hy) {
     const _gY = terrainHeight(hx, hz) + 0.9;
     const ey = (typeof hy === 'number' && isFinite(hy)) ? hy : _gY;
     const vFade = Math.max(0, 1 - Math.max(0, ey - _gY) / 12);
-      const at = d => Math.max(0, Math.round(w.dmg * 2.4 * (1 - d / R) * vFade));   // 【fix218】伤害×2.4：原来打中只掉血不死，NPC 倒地 1 秒又爬起来
+      const at = d => Math.max(0, Math.round(w.dmg * 2.4 * (1 - d / R) * vFade * inv588AtkMul()));   // 【fix218】伤害×2.4：原来打中只掉血不死，NPC 倒地 1 秒又爬起来
     // 【2026-10-13 用户要求】火箭弹爆炸"火光更亮一点"：两发叠加（中心亮黄 + 外圈橙红），粒子更多更亮。
     // 【fix151】火箭筒末尾爆炸做大：三层膨胀火球 + 贴地冲击波 + 三倍碎片
 spawnFireball(hx, ey + 1.5, hz, 1.2, 4.6, 0.38, 0xffe066);
@@ -29508,14 +29847,13 @@ function updateMilTank(dt) {
   const spd = leaving ? 16 : (td > 140 ? 16 : (td > 55 ? 13 : 0));
   if (spd > 0 && Math.abs(da) < 2.0) {
     const p = { x: milTank.x + Math.sin(milTank.angle) * spd * dt, z: milTank.z + Math.cos(milTank.angle) * spd * dt };
-    collideBuildingsFast(p, 3.2);
-    clampCity(p);
     const gy = terrainHeight(p.x, p.z);
+    // 【fix588·2026-11-28·用户："战场上敌方坦克和我方坦克都要能跨越任意地形，不被卡住"】
+    // 原来坦克按普通人高度做 2D 碰撞，战壕胸墙/沙袋/残骸都能把它卡死。现在按车底高度
+    // 过滤矮障碍，并继续保留对真正高墙的精确圆-AABB 判定，避免"越野"变成穿墙。
+    inv588TankCollide(p, 3.2, gy);
     const _bx = milTank.x, _bz = milTank.z;
-    // 【fix552·2026-11-21·用户："军方坦克也是要不能穿墙"】
-    // 主城网格之外的建筑（新城 x>900、后加的古建）不在 _gridBld 里，collideBuildingsFast 会漏，
-    // 坦克就直接从楼里开过去。这里再对 buildings 做一次精确的圆-AABB 重叠判定。
-    if (Math.abs(gy - milTank.y) < 3.5 && !tankHitsBuilding(p.x, p.z, 3.0)) { milTank.x = p.x; milTank.z = p.z; }
+    if (Math.abs(gy - milTank.y) < 6.0 && !inv588TankHitsTall(p.x, p.z, 3.0, gy)) { milTank.x = p.x; milTank.z = p.z; }
     // 顶墙了：偏一下车头绕过去（基地围墙只有一个南门，不偏就卡死在墙角）
     if (Math.hypot(milTank.x - _bx, milTank.z - _bz) < spd * dt * 0.35) {
       milTank._stuck = (milTank._stuck || 0) + dt;
@@ -29597,10 +29935,15 @@ function updateAlienVehicles(dt) {
     const px = person.position.x, pz = person.position.z;
     const pd = Math.hypot(px - c.x, pz - c.z);
     const foe = nearestInvFoe(c.x, c.z, c.isHelicopter ? 150 : 170);
+    // 【fix588】用户："敌方载具看着卡卡的，而且不会攻击人；飞碟也不往前走，也不攻击。"
+    // 根因：没友军目标时只把 c.z+20 当目标，前进 20m 就停；玩家在城里时也照样锁玩家，
+    // 载具顶在战场边界上原地蹭。现在目标统一夹回战场，没目标就直扑城市旗/关口。
+    const _pp = inv588Clamp({ x: px, z: pz }, 4);
+    const playerInField = inInvField(px, pz, 8);
     let tx, tz, isPlayer = false;
-    if (pd < 140 && !foe) { tx = px; tz = pz; isPlayer = true; }
-    else if (foe) { tx = foe.x; tz = foe.z; }
-    else { tx = c.x; tz = c.z + 20; }   // 没目标就往南（城市旗方向）缓缓推进
+    if (playerInField && pd < 140 && !foe) { tx = _pp.x; tz = _pp.z; isPlayer = true; }
+    else if (foe) { const _ft = inv588Clamp({ x: foe.x, z: foe.z }, 2); tx = _ft.x; tz = _ft.z; }
+    else { const f = (INV_FLAGS && INV_FLAGS.cityPos) ? INV_FLAGS.cityPos : { x: 0, z: -311 }; tx = f.x; tz = f.z + 2; }
     const dx = tx - c.x, dz = tz - c.z, d = Math.hypot(dx, dz) || 1;
     const des = Math.atan2(dx, dz);
     let da = des - c.angle;
@@ -29649,44 +29992,47 @@ function updateAlienVehicles(dt) {
     const spd = Math.abs(da) < 2.2
       ? (d > hold ? (c.isHelicopter ? 18 : 11) : (c.isHelicopter ? 6 : 3.5))
       : 0;
-    if (spd > 0 && !isPlayer) {
+    if (spd > 0) {
+      // 【fix588】飞碟升空后不该再和地面沙袋/战壕碰撞（这是"看着卡卡的"主因）；
+      // 地面战车则用坦克高度过滤，矮工事直接跨过，只有高墙才绕。
       const p = { x: c.x + Math.sin(c.angle) * spd * dt, z: c.z + Math.cos(c.angle) * spd * dt };
-      collideBuildingsFast(p, c.radius || 3); clampCity(p);
-      // 顶墙/顶障碍：偏一下绕开
-      if (Math.hypot(p.x - c.x, p.z - c.z) < spd * dt * 0.3) {
+      if (c.isHelicopter && (c.flyHeight || 0) > 8) inv588Clamp(p, 2);
+      else inv588TankCollide(p, c.radius || 3, gy);
+      const moved = Math.hypot(p.x - c.x, p.z - c.z);
+      if (moved < spd * dt * 0.25) {
         c._alienDetour = (c._alienDetour || 0) + dt;
+        c._alienStuckT = (c._alienStuckT || 0) + dt;
         if (c._alienDetour > 0.4) { c.angle += (Math.random() < 0.5 ? 1 : -1) * 0.9; c._alienDetour = 0; }
-      } else { c._alienDetour = 0; }
-      c.x = p.x; c.z = p.z;
-    } else if (spd > 0 && isPlayer) {
-      // 目标是玩家时同样压上去（玩家离得远才推进）
-      const p = { x: c.x + Math.sin(c.angle) * spd * dt, z: c.z + Math.cos(c.angle) * spd * dt };
-      collideBuildingsFast(p, c.radius || 3); clampCity(p);
+        // 顶了 1 秒还出不去：战场内直接强行推进一小步，绝不让载具变成永久路障
+        if (c._alienStuckT > 1.0) {
+          const fp = { x: c.x + Math.sin(c.angle) * spd * dt * 1.5, z: c.z + Math.cos(c.angle) * spd * dt * 1.5 };
+          inv588Clamp(fp, 2); p.x = fp.x; p.z = fp.z; c._alienStuckT = 0; c._alienDetour = 0;
+        }
+      } else { c._alienStuckT = 0; }
       c.x = p.x; c.z = p.z;
     }
     // ---- 开火：坦克高爆火箭弹 / 飞行器速射机枪，都只打看得见的目标 ----
     const maxRange = c.isHelicopter ? 150 : 170;
-    if ((d < maxRange) && (isPlayer || foe) &&
-        hasLineOfSight(c.x, c.z, tx, tz, null)) {
+    const hy = gy + (c.flyHeight || 0) + 1.2;
+    const tyFoe = (foe && typeof foe.y === 'number') ? foe.y + 1.0 : terrainHeight(tx, tz) + 1.0;
+    // 【fix588】原来地面载具用 2D 视线，沙袋胸墙(1.4m)会把炮塔也当成"看不见"，
+    // 于是载具明明有目标却一炮不发。改成从车顶/机腹的真实高度做 3D 视线判定。
+    const _los = hasLineOfSight3D(c.x, c.z, c.isHelicopter ? hy : gy + 2.6,
+                                  tx, tz, isPlayer ? (person.position.y + 1.1) : tyFoe);
+    if ((d < maxRange) && (isPlayer || foe) && _los) {
       const cdKey = c.isHelicopter ? 'shootCd' : 'shootCd';
       if (c[cdKey] > 0) c[cdKey] -= dt;
       if (c[cdKey] <= 0) {
         if (c.isHelicopter) {
           // 飞行器机枪：0.28s 一发，直接对目标结算伤害 + 曳光
           c.shootCd = 0.28;
-          const hy = gy + c.flyHeight + 1.2;
           spawnTracer(c.x, hy, c.z, tx,
-            isPlayer ? (person.position.y + 1.1) : (terrainHeight(tx, tz) + 1.0), tz,
-            isPlayer ? 'hostile:minigun' : 'minigun', isPlayer ? 0.5 : undefined);
+            isPlayer ? (person.position.y + 1.1) : tyFoe, tz,
+            'hostile:minigun', isPlayer ? 0.5 : 0.4);
           spawnBurst(c.x, hy, 0xffe066, 4);
           try { sfxNear('shoot', c.x, c.z, 140); } catch (e) {}
           if (isPlayer) { if (pd < 40) hurtPlayer(7); }
-          else if (foe) {
-            // by 用 'npc'：invPlayerImmune 只豁免 npc/cop/stealth 这类非玩家来源，
-            // 写 'alien' 会被误判成"玩家打友军"而让市民/军方对外敌载具免疫。
-            if (foe.isCop) { if (typeof hitCop === 'function') hitCop(foe.cop || foe, 7, 'npc'); }
-            else { if (typeof damageResident === 'function') damageResident(foe, 7, 'npc', c); }
-          }
+          else if (foe) inv588DamageTarget(foe, 7, 'minigun', c.x, c.z, c);
         } else {
           // 坦克：3.6s 一发高爆火箭弹，落点溅射
           c.shootCd = 3.6;
@@ -29694,7 +30040,7 @@ function updateAlienVehicles(dt) {
           const ix = tx, iz = tz, iy = terrainHeight(ix, iz) + 0.8;
           const bx = c.x + Math.sin(c.angle) * 6.5, bz = c.z + Math.cos(c.angle) * 6.5;
           spawnTracer(bx, gy + 2.6, bz, ix, iy, iz,
-            isPlayer ? 'hostile:rocket' : 'rocket', isPlayer ? 0.55 : undefined);
+            'hostile:rocket', isPlayer ? 0.55 : 0.4);
           spawnBurst(bx, bz, 0xffff88, 6, gy + 2.6);
           try { sfxNear('shoot', c.x, c.z, 160); } catch (e) {}
           queueBullet(ix, iy, iz, fly, function () {
@@ -29702,8 +30048,12 @@ function updateAlienVehicles(dt) {
               spawnFireball(ix, iy + 0.8, iz, 1.2, 5.4, 0.45, 0xffd066);
               spawnBurst(ix, iz, 0xffaa33, 26, iy); emitSmoke(ix, iy, iz, true);
               try { sfxNear('boom', ix, iz, 150); } catch (e) {}
-              const now = Math.hypot(person.position.x - ix, person.position.z - iz);
-              if (now < 11 && Math.abs((person.position.y || 0) - iy) < 8) hurtPlayer(Math.round(8 + 24 * (1 - now / 11)));
+              if (isPlayer) {
+                const now = Math.hypot(person.position.x - ix, person.position.z - iz);
+                if (now < 11 && Math.abs((person.position.y || 0) - iy) < 8) hurtPlayer(Math.round(8 + 24 * (1 - now / 11)));
+              } else if (foe) {
+                inv588DamageTarget(foe, 30, 'rocket', ix, iz, c);
+              }
               try { blastPeople(ix, iz, 10, dd => Math.round(6 + 16 * (1 - dd / 10)), 3, 0, 0, 'npc'); } catch (e) {}
             } catch (e) {}
           });
