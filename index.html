@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261128-fix588-battlefield-combat-upgrades">
+<meta name="cf-build" content="20261128-fix589-redflag-rewards-shopbuffs-sixstar">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -8746,11 +8746,11 @@ var BASE_LAMPS = [];
       }
     }
   }
-  // 旗杆 + 红旗
+  // 【fix589】旗杆保留作地标，但撤掉那面"毫无意义的纯红旗"：
+  // 用户截图反馈基地门口一面 3.6×2.4 的暗红旗面既无标识也无作用，看着突兀。
+  // 只删旗面，旗杆和门口其余装饰（沙袋、标识牌、路灯）保持原样。
   const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 12, 8), new THREE.MeshLambertMaterial({ color: 0xdcdcdc }));
   flagPole.position.set(bx + 14, gy + 6, z1 - 10); scene.add(flagPole);
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.4), new THREE.MeshLambertMaterial({ color: 0xc21f16, side: THREE.DoubleSide }));
-  flag.position.set(bx + 15.9, gy + 10.6, z1 - 10); scene.add(flag);
   // 标识牌（canvas 贴图）
   const mkSign = (title, sub, w, h, bg, fg, border) => {
     const cv = document.createElement('canvas');
@@ -14590,8 +14590,31 @@ function inv588TickBuffs(dt) {
     }
   }
 }
-function inv588AtkMul() { return INV588_BUFF.atkT > 0 ? 1.5 : 1; }
-function inv588DefBonus() { return INV588_BUFF.defT > 0 ? 35 : 0; }
+function inv588AtkMul() { return (INV588_BUFF.atkT > 0 || CF589_BUFF.atkT > 0) ? 1.5 : 1; }
+function inv588DefBonus() { return (INV588_BUFF.defT > 0 || CF589_BUFF.defT > 0) ? 35 : 0; }
+
+// ===== 【fix589】商店攻击强化包 / 防御强化包 =====
+// 用户："商场上架防御强化包和攻击强化包……相应的奖励成就奖励里边要加上……
+//        也是一天只能购一次。" 这两包是全局 buff，不像 fix588 战场补给只在任务帧计时，
+// 所以单独用一套 CF589_BUFF，在 update() 主循环里全局倒计时。
+// 两种来源（战场拾取 / 商店购买或成就使用）任一生效就吃到加成，不叠加，避免过强。
+var CF589_BUFF = { atkT: 0, defT: 0 };
+var CF589_BUFF_DUR = 60;   // 商店/成就强化包持续 60 秒（战场拾取的是 30 秒）
+function cf589ApplyBuff(k) {
+  if (k === 'atkpack') { CF589_BUFF.atkT = CF589_BUFF_DUR; return true; }
+  if (k === 'defpack') { CF589_BUFF.defT = CF589_BUFF_DUR; return true; }
+  return false;
+}
+function cf589TickBuffs(dt) {
+  if (CF589_BUFF.atkT > 0) {
+    CF589_BUFF.atkT = Math.max(0, CF589_BUFF.atkT - dt);
+    if (CF589_BUFF.atkT === 0) { try { floatText('攻击强化结束', '#bbbbbb'); } catch (e) {} }
+  }
+  if (CF589_BUFF.defT > 0) {
+    CF589_BUFF.defT = Math.max(0, CF589_BUFF.defT - dt);
+    if (CF589_BUFF.defT === 0) { try { floatText('防御强化结束', '#bbbbbb'); } catch (e) {} }
+  }
+}
 
 function spawnInvasionForce(q) {
   cleanupInvasion();
@@ -15340,11 +15363,23 @@ function claimQuest(id) {
   q.completed = true;
   gold += q.rewardGold;
   addXp(q.rewardXp);
+  // 【fix589】入侵任务额外发体力包 + 血包，进背包随时可用
+  var _invPackBonus = '';
+  if (q.id === 'invasion') {
+    try {
+      invAdd('medkit', 2); invAdd('stamkit', 2);
+      _invPackBonus = '\n+ 血包 ×2\n+ 体力包 ×2（已放进背包）';
+    } catch (e) {}
+  }
   if (q.unlockTank) {
     PROGRESS.tankUnlocked = true;
     achUnlock('justice');    // 【fix507】维护正义！：剿灭黑社会团体（军事基地直升机任务，解锁坦克）
     showQuestResult(true, '任务完成！',
       q.name + '\n\n+ ' + q.rewardGold + ' 金币\n+ ' + q.rewardXp + ' 经验\n\n🏆 解锁【坦克】使用权！\n现在可以直接开走军事基地里的坦克了。');
+  } else if (q.id === 'invasion') {
+    // 【fix589】用户："最后任务结束要在屏幕中显示'你已赶走入侵者，你是城市英雄。'"
+    showQuestResult(true, '你已赶走入侵者，你是城市英雄。',
+      q.name + '\n\n+ ' + q.rewardGold + ' 金币\n+ ' + q.rewardXp + ' 经验' + _invPackBonus);
   } else {
     showQuestResult(true, '任务完成！',
       q.name + '\n\n+ ' + q.rewardGold + ' 金币\n+ ' + q.rewardXp + ' 经验');
@@ -16450,8 +16485,11 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
           '各自安排「留守市中心 / 机场正面阻击 / 侧翼包抄」。\n\n' +
           '点「分配完成 · 开始阻击」后，外敌会从机场北战场一窝蜂扑向市区。' +
           '入侵期间警察与军方自动停战，所有人一致对外。',
-    rewardGold: 12000, rewardXp: 2400,
-    rewardText: '12000 金币　+　2400 经验　+　护城英雄',
+    // 【fix589】用户："任务奖励的金币还有经验缩减一点，再奖励要奖励体力包和血包。"
+    // 原来是 12000 / 2400，收益过高让后期经济失衡；降到 6000 / 1200，
+    // 差额用两个血包 + 两个体力包补回来（claimQuest 里发进背包）。
+    rewardGold: 6000, rewardXp: 1200,
+    rewardText: '6000 金币　+　1200 经验　+　血包×2　+　体力包×2　+　护城英雄',
     progressTotal: isMobile ? 14 : 22, progressValue: 0,
     // 【fix576b】invMode 由 acceptQuest 按 PROGRESS.invLost 决定：defend=守 / attack=收复阵地
     invMode: 'defend',
@@ -16776,7 +16814,9 @@ function spawnPoliceCar(crew) {
   // 【fix156】警车总数封顶：用户反馈"没有警察局前为什么会刷出这么多的车"。
   // 4~5 星一次补足 6~8 辆，全刷在你附近的同一条车道上，排成一队长龙（还被前车堵住不动）。
   // 封到 4 辆，既够追捕，也不会再排长队。
-  if (policeCars.length >= 8) return;   // 【fix193】还原：通缉追捕警车上限回到原来的 8 辆（5星满编）
+  // 【fix589】用户："加强五星通缉力度，源源不断的警车" —— 五星编制已提到 16 辆，
+  // 上限从 8 放到 20；打死/散场后 syncForces 每 2 秒补编，形成持续压力。
+  if (policeCars.length >= 20) return;
   const g = makeCar('cop', COP_CAR_PAINT, true);
   const px = (state === 'drive' && currentCar) ? currentCar.x : person.position.x;
   const pz = (state === 'drive' && currentCar) ? currentCar.z : person.position.z;
@@ -16843,6 +16883,13 @@ function lightCrimeLocked() { return wanted >= LIGHT_CRIME_CAP - 1e-6; }
 function lightCrimeWanted(step, cap, color) {
   // 【fix575】入侵期间玩家一切行为都不升星（开枪/撞人/击杀外敌/误伤都不算）
   if (invNoWanted()) return false;
+  // 【fix589】六星期间撞人就是"犯错"：轻罪不加星，但要把 180 秒平息倒计时清零重来
+  if (civilRage && wanted >= 6 - 1e-6) {
+    wantedDecay = 0;
+    try { setHint('六星通缉：你撞了人，180 秒平息倒计时重新开始！'); } catch (e) {}
+    try { floatText('六星 · 倒计时重置', '#ff3355'); } catch (e) {}
+    return false;
+  }
   const lim = Math.min(cap, LIGHT_CRIME_CAP);
   if (wanted >= lim - 1e-6) return false;      // 已经到顶：这类行为不再加星
   const add = Math.min(step, lim - wanted);    // 最后半星只加一半，不会冲过上限
@@ -17809,6 +17856,14 @@ function addWanted(n) {
   // 只有 5 星封顶，所以 4→5 这一段相当于难度翻倍 —— 配合上面拉长的击杀阶梯，
   // 升五星从"杀穿一条街"变成"真的要把整座城掀一遍"。（写 n*0.5 的话杀警察 +2 会变成 +1，
   // 一枪一个警察就直接满星，等于没加难度。）
+  // 【fix589】六星（民愤）期间"不能犯任何错误"：杀人/撞人等犯事把 180 秒倒计时清零重来。
+  // 六星已经是最高档，加星不会突破 6，但每次犯事都要重新熬满 180 秒才能平息。
+  if (civilRage && wanted >= 6 - 1e-6) {
+    wantedDecay = 0;
+    try { setHint('六星通缉：你又犯事了，180 秒平息倒计时重新开始！'); } catch (e) {}
+    try { floatText('六星 · 倒计时重置', '#ff3355'); } catch (e) {}
+    return;
+  }
   const step = (wanted >= 4) ? 0.5 : n;
   wanted = Math.min(5, wanted + step);   // 【fix195】恢复：用枪也能升到 5 星（杀够多人）
   wantedDecay = 0;
@@ -18011,6 +18066,9 @@ function finishInvWinCutscene() {
     try { completeQuest(q.id); } catch (e) {}
   }
   try { setHint(wasAttack ? '阵地收复！城市旗重新插上，恶魔旗已被拔掉' : '入侵者被打败了，城市安全了'); } catch (e) {}
+  // 【fix589】用户："最后任务结束要在屏幕中显示'你已赶走入侵者，你是城市英雄。'"
+  // 胜利定格动画收尾时在屏幕正中用大字打出这句，玩家不点开结算框也能看到。
+  try { showOverlay('你已赶走入侵者，你是城市英雄。', 4.5); } catch (e) {}
 }
 function startDeathCam() {
   const px = person.position.x, pz = person.position.z;
@@ -18102,6 +18160,8 @@ function hurtPlayer(n, byCop, fromUnit) {
 function clearWantedAndHate(giveBreather) {
   heat = 0; wanted = 0;
   killBountyCount = 0; wantedDecay = 0; _shootStarT = -1e9;
+  // 【fix589】消星卡/被捕时一并平息六星民愤，否则星级清了全城还在追
+  civilRage = false; milHeliKilled = false; milTankKilled = false; _civilRageTick = 0;
   const breath = (giveBreather === false) ? 0 : 1.2;   // 给一点喘息，别清完立刻又被打
   for (const c of cops) {
     c.aggro = false; c.huntT = 0;
@@ -18200,10 +18260,12 @@ const COP_FORCE_BY_STAR = [
   { foot: 2,  cars1: 1, cars2: 0 },   // 2 星
   { foot: 4,  cars1: 2, cars2: 1 },   // 3 星
   { foot: 5,  cars1: 3, cars2: 3 },   // 4 星
-  { foot: 10, cars1: 8, cars2: 0 }    // 5 星
+  // 【fix589】用户："加强五星的通缉力度，要有源源不断的警车，更多的警察来。"
+  { foot: 16, cars1: 10, cars2: 6 }   // 5 星：16 名徒步 + 16 辆警车（满编围城）
 ];
 // wanted 可能带半星（撞人 +0.5），向下取整决定待遇 —— 4.5 星还是 4 星的编制
 function copForceFor(stars) {
+  // 【fix589】六星直接套满编编制（携带 6 星 HUD 与满城警力）
   const s = Math.max(0, Math.min(5, Math.floor((stars || 0) + 1e-6)));
   return COP_FORCE_BY_STAR[s];
 }
@@ -20177,13 +20239,27 @@ var INV = { medkit: 0, stamkit: 0 };     // 背包里的消耗品数量（成就
 var INV_BUY_DAY = {};                    // 每种道具上次购买的 worldDay（一个昼夜限购一次）
 const PACK_DEF = {
   medkit:  { key: 'medkit',  name: '血包',   price: 600, desc: '立即把生命值回满。购买即使用，一个昼夜只能买一次。' },
-  stamkit: { key: 'stamkit', name: '体力包', price: 500, desc: '立即把体力回满。购买即使用，一个昼夜只能买一次。' }
+  stamkit: { key: 'stamkit', name: '体力包', price: 500, desc: '立即把体力回满。购买即使用，一个昼夜只能买一次。' },
+  // 【fix589】用户："商场上架防御强化包和攻击强化包……也是一天只能购一次。"
+  atkpack: { key: 'atkpack', name: '攻击强化包', price: 2600, desc: '立即获得 60 秒攻击力 ×1.5（近战、枪械、爆炸通用）。购买即生效，一个昼夜只能买一次。' },
+  defpack: { key: 'defpack', name: '防御强化包', price: 2400, desc: '立即获得 60 秒防御力 +35（大幅减伤）。购买即生效，一个昼夜只能买一次。' }
 };
+var PACK_KEYS = ['medkit', 'stamkit', 'atkpack', 'defpack'];   // 【fix589】统一的道具 key 列表（商店/背包/存档共用）
 function invCount(k) { return (INV && typeof INV[k] === 'number') ? INV[k] : 0; }
 function invAdd(k, n) { if (!INV) INV = {}; INV[k] = Math.max(0, invCount(k) + n); }
 // 从背包里使用一个（不花金币）
 function usePack(k) {
   if (invCount(k) <= 0) return false;
+  // 【fix589】成就奖励发的攻/防强化包：从背包使用，激活 60 秒全局 buff
+  if (k === 'atkpack' || k === 'defpack') {
+    try { cf589ApplyBuff(k); } catch (e) {}
+    try { floatText(PACK_DEF[k].name + ' · ' + CF589_BUFF_DUR + '秒', k === 'atkpack' ? '#ff9a6b' : '#ffe06b'); } catch (e) {}
+    setHint(PACK_DEF[k].name + '已生效（' + CF589_BUFF_DUR + ' 秒）');
+    invAdd(k, -1);
+    try { sfx('coin'); } catch (e) {}
+    try { saveGame(); } catch (e) {}
+    return true;
+  }
   if (k === 'medkit') {
     if (player.hp >= player.maxHp) { setHint('生命值已经满了，先留着吧'); return false; }
     player.hp = player.maxHp;
@@ -20210,7 +20286,12 @@ function buyPack(k) {
   if (gold < def.price) { setHint('金币不够，还差 ' + (def.price - gold) + ' 金币'); return; }
   gold -= def.price;
   INV_BUY_DAY[k] = worldDay;
-  if (k === 'medkit') { player.hp = player.maxHp; try { floatText('生命已回满', '#7dff9b'); } catch (e) {} }
+  // 【fix589】强化包买下即激活 60 秒 buff，不占背包
+  if (k === 'atkpack' || k === 'defpack') {
+    try { cf589ApplyBuff(k); } catch (e) {}
+    try { floatText(def.name + ' · ' + CF589_BUFF_DUR + '秒', k === 'atkpack' ? '#ff9a6b' : '#ffe06b'); } catch (e) {}
+  }
+  else if (k === 'medkit') { player.hp = player.maxHp; try { floatText('生命已回满', '#7dff9b'); } catch (e) {} }
   else { player.stamina = player.maxStamina; try { floatText('体力已回满', '#8fd6ff'); } catch (e) {} }
   try { sfx('coin'); } catch (e) {}
   setHint(def.name + '已使用（本昼夜不能再买）');
@@ -20263,13 +20344,13 @@ var ACH_PACK_REWARD = {
   newland:     { medkit: 2, stamkit: 2 },
   folk:        { medkit: 3, stamkit: 3 },
   pray:        { medkit: 2 },
-  weaponLover: { medkit: 3, stamkit: 1 },
+  weaponLover: { medkit: 3, stamkit: 1, atkpack: 1 },   // 【fix589】军火爱好者送攻击强化包
   fashion:     { medkit: 1, stamkit: 3 },
   dragon:      { medkit: 5, stamkit: 5 },
-  perfect:     { medkit: 5, stamkit: 5 },
+  perfect:     { medkit: 5, stamkit: 5, defpack: 1 },   // 【fix589】完美无缺送防御强化包
   grapple1000: { medkit: 3, stamkit: 3 },
-  publicEnemy: { medkit: 3, stamkit: 3 },
-  invasionHero: { medkit: 2, stamkit: 2 }
+  publicEnemy: { medkit: 3, stamkit: 3, defpack: 1 },   // 【fix589】城市公敌送防御强化包
+  invasionHero: { medkit: 2, stamkit: 2, atkpack: 1 }    // 【fix589】护城英雄送攻击强化包
 };
 function achPackText(id) {
   const p = ACH_PACK_REWARD[id];
@@ -20277,6 +20358,8 @@ function achPackText(id) {
   const parts = [];
   if (p.medkit) parts.push('血包×' + p.medkit);
   if (p.stamkit) parts.push('体力包×' + p.stamkit);
+  if (p.atkpack) parts.push('攻击强化包×' + p.atkpack);   // 【fix589】
+  if (p.defpack) parts.push('防御强化包×' + p.defpack);
   return parts.join('、');
 }
 // 消星卡：1000 元，买下**立刻生效**（不用进背包、不用手动使用）
@@ -20550,21 +20633,24 @@ function buildShopData() {
     desc: '一次性道具，买下瞬间把当前正在驾驶的车辆耐久修到 100%，同时清掉燃烧和受损计时，旧烟火花会自然散去。'
       + '没在车上或骑的是自行车时不会扣钱；修好的车可以继续开，不需要回修理厂。'
   });
-  // 【fix564】血包 / 体力包：买下立刻回满，一个昼夜限购一次
-  for (const pk of ['medkit', 'stamkit']) {
+  // 【fix564】血包 / 体力包 + 【fix589】攻击 / 防御强化包：买下立刻生效，一个昼夜限购一次
+  for (const pk of PACK_KEYS) {
     const pd = PACK_DEF[pk];
     const boughtToday = (INV_BUY_DAY[pk] === worldDay);
-    const isFull = (pk === 'medkit') ? (player.hp >= player.maxHp) : (player.stamina >= player.maxStamina);
+    const isBuff = (pk === 'atkpack' || pk === 'defpack');
+    const PK_ICON = { medkit: '🩹', stamkit: '🥤', atkpack: '⚔️', defpack: '🛡️' };
+    const PK_EFFECT = { medkit: '生命值回满', stamkit: '体力回满',
+                        atkpack: '攻击力 ×1.5 · 60秒', defpack: '防御力 +35 · 60秒' };
     SHOP_CATS[4].items.push({
-      key: pk, icon: (pk === 'medkit' ? '🩹' : '🥤'), name: pd.name, price: pd.price,
+      key: pk, icon: PK_ICON[pk], name: pd.name, price: pd.price,
       owned: false, equipped: false, consumable: true, daily: true,
       stats: [
-        { label: '效果', val: (pk === 'medkit' ? '生命值回满' : '体力回满'), cls: 'pos' },
+        { label: '效果', val: PK_EFFECT[pk], cls: 'pos' },
         { label: '限购', val: boughtToday ? '本昼夜已购买' : '一个昼夜一次', cls: boughtToday ? 'neg' : '' },
-        { label: '背包存量', val: invCount(pk) + ' 个' },
+        { label: isBuff ? '剩余时间' : '背包存量', val: isBuff ? (pk === 'atkpack' ? CF589_BUFF.atkT.toFixed(0) : CF589_BUFF.defT.toFixed(0)) + ' 秒' : invCount(pk) + ' 个' },
         { label: '价格', val: pd.price + ' 💰' }
       ],
-      desc: pd.desc + '另外，完成成就会额外赠送血包 / 体力包，存进「背包」栏随时可以直接使用。'
+      desc: pd.desc + (isBuff ? '也可通过成就奖励获得，存进「背包」栏随时手动使用。' : '另外，完成成就会额外赠送血包 / 体力包，存进「背包」栏随时可以直接使用。')
     });
   }
   // 【fix303】传送卷轴 ×3（800 元一次，买下即传）
@@ -20593,16 +20679,19 @@ function buildShopData() {
   });
   // 【fix564】背包：列出身上已有的消耗品（成就奖励发的），可直接使用
   SHOP_CATS[5].items = [];
-  for (const pk of ['medkit', 'stamkit']) {
+  for (const pk of PACK_KEYS) {
     const n = invCount(pk);
     if (n <= 0) continue;
     const pd = PACK_DEF[pk];
+    const PK_ICON = { medkit: '🩹', stamkit: '🥤', atkpack: '⚔️', defpack: '🛡️' };
+    const PK_EFFECT = { medkit: '生命值回满', stamkit: '体力回满',
+                        atkpack: '攻击力 ×1.5 · 60秒', defpack: '防御力 +35 · 60秒' };
     SHOP_CATS[5].items.push({
-      key: pk, icon: (pk === 'medkit' ? '🩹' : '🥤'), name: pd.name + ' ×' + n, price: 0,
+      key: pk, icon: PK_ICON[pk], name: pd.name + ' ×' + n, price: 0,
       owned: true, equipped: false, consumable: true, bag: true, bagCount: n,
       stats: [
         { label: '数量', val: n + ' 个', cls: 'pos' },
-        { label: '效果', val: (pk === 'medkit' ? '生命值回满' : '体力回满') },
+        { label: '效果', val: PK_EFFECT[pk] },
         { label: '来源', val: '成就奖励' }
       ],
       desc: pd.desc + '背包里的道具不花金币，点下面的「使用」立刻生效。'
@@ -20612,9 +20701,9 @@ function buildShopData() {
     SHOP_CATS[5].items.push({
       key: '__bagempty', icon: '🎒', name: '背包是空的', price: 0,
       owned: true, equipped: false, bagEmpty: true,
-      stats: [{ label: '说明', val: '完成成就会赠送血包 / 体力包' }],
-      desc: '背包里还没有道具。完成任意成就（成就面板里每个成就都标注了赠送的血包 / 体力包数量）就会自动放进这里；'
-        + '也可以在「道具」栏直接购买血包、体力包（买下即用，一个昼夜限购一次）。'
+      stats: [{ label: '说明', val: '完成成就会赠送血包 / 体力包 / 强化包' }],
+      desc: '背包里还没有道具。完成任意成就（成就面板里每个成就都标注了赠送的道具数量）就会自动放进这里；'
+        + '也可以在「道具」栏直接购买血包、体力包、攻防强化包（买下即用，一个昼夜限购一次）。'
     });
   }
 }
@@ -21034,6 +21123,7 @@ function renderShopDetail(item) {
         else if (item.key === 'repaircard') useRepairCard();
         else if (item.key === 'wantedcard') useWantedCard();
         else if (item.key === 'medkit' || item.key === 'stamkit') buyPack(item.key);   // 【fix564】血包/体力包
+        else if (item.key === 'atkpack' || item.key === 'defpack') buyPack(item.key);  // 【fix589】攻/防强化包
         else if (item.key === 'nitro') buyClothes('nitro');
         else useTpScroll(item.key);
       }      // 【2026-10-13】消星卡：买下即用
@@ -29728,16 +29818,48 @@ function addTankBlueFlag(g) {
   } catch (e) {}
 }
 var milTankSpawnOverride = null;   // 【fix576d】入侵期间把坦克直接放到战场边上
+// 【fix589·2026-11-28·用户："飞机正常，但坦克老是来不了，直接让坦克生成在离玩家不远的地方，
+//   直接开过来攻击玩家"】原来的旧路径（基地南门 / 战场南侧）对普通五星追捕仍然太远，
+// 坦克要从 700m 外一路绕墙过来，玩家早就转移了。这里在玩家周围 40~62m 的圆周上挑一个
+// 落在车道上、无建筑、离自己足够近的落点，坦克一出生就在视野边缘，几秒就能压上来。
+function milTankNearPlayerSpot() {
+  const px = playerWorldX ? playerWorldX() : person.position.x;
+  const pz = playerWorldZ ? playerWorldZ() : person.position.z;
+  const lim = (typeof HALF === 'number' ? HALF : 485) - 12;
+  let best = null, bestScore = -1e9;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + Math.random() * 0.25;
+    const dist = 40 + Math.random() * 22;
+    let tx = px + Math.cos(a) * dist, tz = pz + Math.sin(a) * dist;
+    if (typeof snapToRoadLane === 'function') { try { [tx, tz] = snapToRoadLane(tx, tz); } catch (e) {} }
+    tx = Math.max(-lim, Math.min(lim, tx)); tz = Math.max(-lim, Math.min(lim, tz));
+    const d = Math.hypot(tx - px, tz - pz);
+    if (d < 26 || d > 95) continue;
+    // 别落在建筑里（坦克半径 3m，留出余量）
+    let blocked = false;
+    try {
+      for (const b of buildings) {
+        if (b.maxX < tx - 4 || b.minX > tx + 4 || b.maxZ < tz - 4 || b.minZ > tz + 4) continue;
+        blocked = true; break;
+      }
+    } catch (e) {}
+    if (blocked) continue;
+    const score = -Math.abs(d - 52) + Math.random() * 4;
+    if (score > bestScore) { bestScore = score; best = { x: tx, z: tz }; }
+  }
+  if (!best) best = { x: px + 46, z: pz - 46 };
+  best.y = terrainHeight(best.x, best.z);
+  return best;
+}
 function spawnMilTank() {
   if (typeof window.__buildTankModel !== 'function') return null;
   const pad = window.MIL_TANKPAD || { x: -255, y: 2.5, z: 140 };
-  // 【fix560·2026-11-22·用户："5星时军方的坦克出不来，你直接让它出到军事基地的门外再去找玩家"】
-  // 原来生在基地院内（坦克区），要自己绕过墙角、再挤 14 米宽的门洞才出得来，
-  // 一路上被围墙和建筑卡住，玩家根本等不到它。现在直接生在**南门外的集结点**，出门就是大路。
-  // 【fix576d】用户："军方的坦克怎么也不来"。根因：坦克固定生在军事基地南门(-280,164)，
-  // 离战场 700 多米，以 16m/s 开过来要 45 秒，玩家根本等不到。入侵期间改成直接在战场南侧集结。
-  const gate = milTankSpawnOverride || window.MIL_GATE || { x: -280, z: 164, y: pad.y };
+  // 【fix560】入侵期间仍按原来的战场边界集结；普通五星追捕走下面 fix589 的"玩家附近"落点。
+  // 【fix576d】战场南侧的 override 优先，保证入侵任务里的坦克不会生在城里。
+  let gate = milTankSpawnOverride || null;
   milTankSpawnOverride = null;
+  if (!gate && !invasionActive) gate = milTankNearPlayerSpot();
+  if (!gate) gate = window.MIL_GATE || { x: -280, z: 164, y: pad.y };
   let g;
   try { g = window.__buildTankModel(); } catch (e) { return null; }
   if (!g) return null;
@@ -30403,6 +30525,8 @@ function update(dt) {
     if (_aw && _aw.auto && !isReloading(currentWeapon)) attack();
   }
   if (kickCooldown > 0) kickCooldown -= dt;
+  // 【fix589】商店/成就强化包的 60 秒倒计时：全局推进，不依赖入侵任务在不在跑
+  try { cf589TickBuffs(dt); } catch (e) {}
   // 生命值：受伤后延迟几秒自动回血（步行和驾驶都回血）
   if (regenCd > 0) regenCd -= dt;
   else if (player.hp < player.maxHp) player.hp = Math.min(player.maxHp, player.hp + player.hpRegen * dt);
@@ -31283,13 +31407,16 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     // 注意判的是 milHeli.state，不是"有没有直升机"：一旦 engaged 就恢复计时。
     const _heliHold = (wanted >= 5 - 1e-6) && milHeli && milHeli.state !== 'engaged';
     if (!_heliHold) wantedDecay += dt;
-    // 【fix544·2026-11-21·用户："刚看见就没了就4星了，大大延长5星到4星的衰减时间"】
-    // 五星 → 四星原来是 10 秒，直升机刚咬上来就掉星、掉星瞬间又被移除，观感就是"闪一下没了"。
-    // 现在给 100 秒；其余星级仍是 15 秒。
-    const coolStep = (wanted >= 5 - 1e-6) ? 100 : 15;
+    // 【fix544】五星 → 四星 100 秒；【fix589】六星（民愤）→ 五星 180 秒，明显更长。
+    const coolStep = (wanted >= 6 - 1e-6) ? 180 : ((wanted >= 5 - 1e-6) ? 100 : 15);
     if (wantedDecay > coolStep) {
       // wanted 现在可能是半星（撞人/开枪 +0.5），必须夹住下界，否则会掉到负数
       wanted = Math.max(0, wanted - 1); wantedDecay = 0;
+      // 【fix589】六星撑满 180 秒不犯错 → 掉回五星、民愤平息；之后按五星正常节奏继续掉。
+      if (civilRage && wanted < 6 - 1e-6) {
+        civilRage = false; milHeliKilled = false; milTankKilled = false;
+        try { setHint('民愤平息了 —— 你熬过了六星通缉，但仍在五星追捕中'); } catch (e) {}
+      }
       // 星级清零：击杀阶梯的计数一并重置
       if (wanted <= 0) { killBountyCount = 0; _shootStarT = -1e9; }
       syncForces();
@@ -31302,7 +31429,10 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
   // 1 星起就开始增援（原来要 2 星；配合 syncForces 的 needCopCars 改动，1 星就有警车出警）
   if (wanted >= 1) {
     policeTimer -= dt;
-    if (policeTimer <= 0) { policeTimer = 4; syncForces(); }
+    // 【fix589】五星/六星加密增援：普通星级 4 秒一轮，五星改成 2 秒一轮，
+    // 被打掉的警车/警察立刻补编，做到"源源不断的警车、更多的警察"。
+    const _reinforceEvery = (wanted >= 5 - 1e-6) ? 2 : 4;
+    if (policeTimer <= 0) { policeTimer = _reinforceEvery; syncForces(); }
   } else {
     policeTimer = 0;
   }
@@ -31325,13 +31455,18 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
   //   直到玩家不犯错，降到4星"】
   // 五星派出的直升机 + 坦克都被打爆 → 进入"民愤"状态：附近 260m 内的路人/帮派/警察每 2 秒被
   // 重新拉进仇恨（不设时限，一直持续到星级掉到 4 星以下）。基地警卫仍按"基地开枪/动载具"那套走。
+  // 【fix589】用户："新增一个 6 星的系统，激起民愤以后消除时间更长，中间不能犯任何错误，
+  //   不能撞人、不能杀人。" 双载具被打爆 → 星级从 5 顶到 6，民愤状态等价于六星通缉。
+  //   六星冷却 180 秒（五星是 100）；期间只要再犯事（撞人/杀人/开枪）就把倒计时清零重来。
   if (wanted >= 5 - 1e-6) {
     if (milHeliKilled && milTankKilled && !civilRage) {
       civilRage = true; _civilRageTick = 0;
-      setHint('你已激起民愤！全城的人都盯上你了 —— 撑到掉到 4 星才能平息。');
-      try { floatText('你已激起民愤', '#ff3355'); } catch (e) {}
+      wanted = 6; wantedDecay = 0;   // 六星：民愤专属最高档
+      setHint('你已激起民愤（六星）！全城的人都盯上你了 —— 保持 180 秒不撞人、不杀人才能平息。');
+      try { floatText('六星通缉 · 你已激起民愤', '#ff3355'); } catch (e) {}
       try { sfx('siren'); } catch (e) {}
       try { achUnlock('publicEnemy'); } catch (e) {}
+      try { syncForces(); } catch (e) {}
     }
   } else {
     civilRage = false;
@@ -31850,14 +31985,20 @@ hudStyle(stFillEl, 'stWidth', 'width', (isDevOn() ? 100 : (player.stamina / play
     //   0.5 星被四舍五入成 1 → 画成整颗实心星，玩家根本看不出自己只有半星。
     // 现在拆成三种：整星=实心金色 / 半星=CSS 渐变裁剪（左半亮右半暗）/ 空星=空心。
     // 0.75 以上进位成整星（0.75 星已经是"大半颗"了，再画半星反而不准）。
-    const wamt = Math.max(0, Math.min(5, wanted));
+    // 【fix589】六星：民愤时 wanted=6，画第 6 颗星（红色），提醒这是最高通缉档。
+    const _starMax = (civilRage && wanted >= 6 - 1e-6) ? 6 : 5;
+    const wamt = Math.max(0, Math.min(_starMax, wanted));
     const fullN = Math.floor(wamt + 1e-6);
     const fracW = wamt - fullN;
     const hasHalf = fracW >= 0.25 && fracW < 0.75;
     const fullFinal = fracW >= 0.75 ? fullN + 1 : fullN;
     let starsHtml = '';
-    for (let i = 0; i < 5; i++) {
-      if (i < fullFinal) starsHtml += '<span class="st-full">★</span>';
+    for (let i = 0; i < _starMax; i++) {
+      if (i < fullFinal) {
+        // 第 6 颗（索引 5）用红色实心星
+        if (i === 5) starsHtml += '<span class="st-full" style="color:#ff2b4d;text-shadow:0 0 6px #ff2b4d">★</span>';
+        else starsHtml += '<span class="st-full">★</span>';
+      }
       // 半星用空心星打底，左半由 CSS 的 ::before 叠一个实心金星（宽 50% 裁剪）
       else if (hasHalf && i === fullFinal) starsHtml += '<span class="st-half">☆</span>';
       else starsHtml += '<span class="st-off">☆</span>';
@@ -31975,8 +32116,9 @@ function saveGame() {
     ammo: { ...ammoCount }, missions: { ...missions }, drivingId: state === 'drive' && currentCar ? currentCar.saveId : null,
     progress: { tankUnlocked: !!PROGRESS.tankUnlocked, flightPass: !!PROGRESS.flightPass, devMode: !!PROGRESS.devMode, firstPerson: !!PROGRESS.firstPerson, vehicleFreeLook: !!PROGRESS.vehicleFreeLook, motoJump: !!PROGRESS.motoJump, gfx: PROGRESS.gfx || 'auto', invLost: !!PROGRESS.invLost },
     achv: { done: ACHY.done, count: ACHY.count, folkSeen: ACHY.folkSeen, tpFree: ACHY.tpFree },   // 【fix507】成就进度持久化
-    inventory: { medkit: invCount('medkit'), stamkit: invCount('stamkit') },   // 【fix564】背包消耗品
-    invBuyDay: { medkit: (INV_BUY_DAY.medkit === undefined ? -1 : INV_BUY_DAY.medkit), stamkit: (INV_BUY_DAY.stamkit === undefined ? -1 : INV_BUY_DAY.stamkit) },
+    inventory: { medkit: invCount('medkit'), stamkit: invCount('stamkit'), atkpack: invCount('atkpack'), defpack: invCount('defpack') },   // 【fix564/fix589】背包消耗品
+    invBuyDay: { medkit: (INV_BUY_DAY.medkit === undefined ? -1 : INV_BUY_DAY.medkit), stamkit: (INV_BUY_DAY.stamkit === undefined ? -1 : INV_BUY_DAY.stamkit),
+                 atkpack: (INV_BUY_DAY.atkpack === undefined ? -1 : INV_BUY_DAY.atkpack), defpack: (INV_BUY_DAY.defpack === undefined ? -1 : INV_BUY_DAY.defpack) },
     hqGuards: GANG_HQ_GUARDS.map(g => ({ alive: !!g.alive, hp: g.hp })),
     questState: serializeQuestState(),
     islandSign: { text: islandSignState.text, board: islandSignState.board, txt: islandSignState.txt, glow: !!islandSignState.glow },   // 【fix16】南岛立牌自定义内容
@@ -32068,7 +32210,10 @@ function restoreSaveGame() {
   gold = Math.floor(saveNumber(data.gold, gold, 0, 1e12)); heat = saveNumber(data.heat, 0, 0, 100);
   // wanted 现在可能是半星（撞人 +0.5），不要再 Math.floor 取整
   // 【fix544】5→4 的冷却拉长到 100 秒，读档上限同步放宽到 200，否则存到一半再读会白送一段冷却
-  wanted = Math.max(0, Math.min(5, saveNumber(data.wanted, 0, 0, 5))); wantedDecay = saveNumber(data.wantedDecay, 0, 0, 200);
+  // 【fix589】六星存档：上限放宽到 6，读到 6 星自动恢复民愤状态（全城仇恨在下一帧 tick 重建）。
+  wanted = Math.max(0, Math.min(6, saveNumber(data.wanted, 0, 0, 6)));
+  wantedDecay = saveNumber(data.wantedDecay, 0, 0, 200);
+  if (wanted >= 6 - 1e-6) { civilRage = true; milHeliKilled = true; milTankKilled = true; }
   const validWeapons = Array.isArray(data.ownedWeapons) ? data.ownedWeapons.filter(k => WEAPONS[k]) : ['fist'];
   ownedWeapons.splice(0, ownedWeapons.length, ...(validWeapons.includes('fist') ? validWeapons : ['fist', ...validWeapons]));
   // 服饰：先做"互斥清理 + 已下架回收"（2026-10-12 新增规则）。
@@ -32109,10 +32254,14 @@ function restoreSaveGame() {
     if (data.inventory && typeof data.inventory === 'object') {
       INV.medkit = saveNumber(data.inventory.medkit, 0, 0, 9999);
       INV.stamkit = saveNumber(data.inventory.stamkit, 0, 0, 9999);
+      INV.atkpack = saveNumber(data.inventory.atkpack, 0, 0, 9999);   // 【fix589】
+      INV.defpack = saveNumber(data.inventory.defpack, 0, 0, 9999);
     }
     if (data.invBuyDay && typeof data.invBuyDay === 'object') {
       if (typeof data.invBuyDay.medkit === 'number') INV_BUY_DAY.medkit = data.invBuyDay.medkit;
       if (typeof data.invBuyDay.stamkit === 'number') INV_BUY_DAY.stamkit = data.invBuyDay.stamkit;
+      if (typeof data.invBuyDay.atkpack === 'number') INV_BUY_DAY.atkpack = data.invBuyDay.atkpack;   // 【fix589】
+      if (typeof data.invBuyDay.defpack === 'number') INV_BUY_DAY.defpack = data.invBuyDay.defpack;
     }
   } catch (eA) { try { console.warn('[achv load]', eA); } catch (eA2) {} }
   // 任务状态（接取中的任务要恢复进度，完成的任务不再显示绿色光柱）
