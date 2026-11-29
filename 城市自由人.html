@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261128-fix589-redflag-rewards-shopbuffs-sixstar">
+<meta name="cf-build" content="20261129-fix590-nightlights-ufodamage-demonflag-glow">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -7974,7 +7974,8 @@ var AIRLINER = null;
         blending: THREE.AdditiveBlending, fog: false
       });
       invTorchPoolMat.visible = false;   // 白天连 render list 都不进
-      const _poolGeo = new THREE.CircleGeometry(8.5, 22);
+      // 【fix590】火把地面光斑 8.5→11.5m，夜里光池连成片而不是一个个孤立小圆
+      const _poolGeo = new THREE.CircleGeometry(11.5, 22);
       let torchN = 0;
       // 【fix587】原来每 34m 一盏、间隔完全一致，夜里像一条等距灯带。
       // 改成 24~48m 随机间距 + 横向抖动，约 12% 已熄灭（只留木杆），火苗/光斑大小各异。
@@ -8158,14 +8159,21 @@ function initInvTorchLights() {
     INV_TORCH_LIGHTS.push(pl);
   }
 }
+// 【fix590·2026-11-29·用户："夜晚战场还是有点黑，没有灯火照亮的感觉"】
+// 阵地泛光点：覆盖城市旗前沿、三条战壕、中央缓坡与敌方营地。
+// 这是加色地面圆盘（不占点光源配额），可以放心加密，性能开销可忽略。
+var INV588_FLOOD_PTS = [
+  { x: -9.5, z: -311 }, { x: -60, z: -345 }, { x: 60, z: -345 },
+  { x: -102, z: -402 }, { x: 0, z: -402 }, { x: 102, z: -402 },
+  { x: -60, z: -470 }, { x: 0, z: -486 }, { x: -18, z: -520 }
+];
 var INV588_NIGHT_GLOWS = [];
 function initInv588NightGlows() {
   if (INV588_NIGHT_GLOWS.length) return;
-  const pts = [{ x: -9.5, z: -311 }, { x: -102, z: -402 }, { x: 102, z: -402 }, { x: 0, z: -486 }];
-  for (const p of pts) {
+  for (const p of INV588_FLOOD_PTS) {
     try {
-      const m = new THREE.Mesh(new THREE.CircleGeometry(17, 24),
-        new THREE.MeshBasicMaterial({ color: 0xffb45c, transparent: true, opacity: 0,
+      const m = new THREE.Mesh(new THREE.CircleGeometry(22, 24),
+        new THREE.MeshBasicMaterial({ color: 0xffc074, transparent: true, opacity: 0,
           blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
       m.rotation.x = -Math.PI / 2; m.position.set(p.x, terrainHeight(p.x, p.z) + 0.09, p.z);
       scene.add(m); INV588_NIGHT_GLOWS.push(m);
@@ -8175,14 +8183,16 @@ function initInv588NightGlows() {
 function updateInvTorchLights(nightF) {
   if (!INV_TORCH_SPOTS.length && !invasionActive) return;
   if (invTorchPoolMat) {
-    invTorchPoolMat.opacity = 0.62 * nightF;
+    // 【fix590】地面火把光斑 0.62→0.9，夜里每盏火把脚下的光池明显可见
+    invTorchPoolMat.opacity = 0.9 * nightF;
     invTorchPoolMat.visible = nightF > 0.02;
   }
   initInv588NightGlows();
   const inBattleNow = invasionActive && nightF > 0.04;
   for (const m of INV588_NIGHT_GLOWS) {
     m.visible = inBattleNow;
-    if (inBattleNow) m.material.opacity = 0.10 + 0.06 * (0.5 + 0.5 * Math.sin(performance.now() * 0.002));
+    // 【fix590】阵地泛光 0.10~0.16 → 0.22~0.30，战壕之间不再是连片黑地
+    if (inBattleNow) m.material.opacity = 0.22 + 0.08 * (0.5 + 0.5 * Math.sin(performance.now() * 0.002));
   }
   if (nightF < 0.04 || !INV_TORCH_SPOTS.length) {
     for (const pl of INV_TORCH_LIGHTS) { pl.intensity = 0; pl.visible = false; }
@@ -8198,12 +8208,13 @@ function updateInvTorchLights(nightF) {
   }
   near.sort((a, b) => a.d2 - b.d2);
   const t = performance.now() * 0.006;
-  const floodPts = [{ x: -9.5, z: -311 }, { x: -102, z: -402 }, { x: 102, z: -402 }, { x: 0, z: -486 }];
+  const floodPts = INV588_FLOOD_PTS;
   let flood = floodPts[0], fd = Infinity;
   for (const p of floodPts) { const dd = Math.hypot(p.x - px, p.z - pz); if (dd < fd) { fd = dd; flood = p; } }
   for (let i = 0; i < INV_TORCH_LIGHTS.length; i++) {
     const pl = INV_TORCH_LIGHTS[i], e = near[i];
-    pl.distance = 42;
+    // 【fix590】点光源照射半径 42→52m，做到"脚下这一片真的被灯照亮"
+    pl.distance = 52;
     // 【fix588】用户："晚上阵地还是有光照不到的地方很黑" —— 原来 3/4 盏灯全挤在玩家
     // 最近的火把上，火把间隔 24~48m，中间大片阵地仍是黑的。现在固定分配：
     // 1 盏跟随玩家正上方（保证脚下永远看得见），1 盏钉在最近的阵地泛光点，其余给最近火把。
@@ -8212,14 +8223,14 @@ function updateInvTorchLights(nightF) {
       pl.visible = true;
       pl.color.setHex(0xffd3a0);
       pl.position.set(px, terrainHeight(px, pz) + 5.4, pz);
-      pl.intensity = (isMobile ? 2.3 : 2.0) * nightF;
+      pl.intensity = (isMobile ? 3.2 : 3.0) * nightF;
       continue;
     }
     if (inBattleNow && i % 2 === 1) {
       pl.visible = true;
       pl.color.setHex(0xffb45c);
       pl.position.set(flood.x, terrainHeight(flood.x, flood.z) + 3.0, flood.z);
-      pl.intensity = (isMobile ? 3.4 : 3.0) * nightF * (0.94 + 0.06 * Math.sin(t + i));
+      pl.intensity = (isMobile ? 4.4 : 4.0) * nightF * (0.94 + 0.06 * Math.sin(t + i));
       continue;
     }
     if (!e || e.d2 > 92 * 92) { pl.intensity = 0; pl.visible = false; continue; }
@@ -8229,7 +8240,7 @@ function updateInvTorchLights(nightF) {
     const d = Math.sqrt(e.d2);
     const fade = Math.max(0.3, 1 - d / 92);
     const flicker = 0.92 + 0.08 * Math.sin(t + i * 1.7);
-    pl.intensity = (isMobile ? 3.0 : 2.5) * (e.s.boost || 1) * nightF * fade * flicker;
+    pl.intensity = (isMobile ? 3.8 : 3.2) * (e.s.boost || 1) * nightF * fade * flicker;
   }
 }
 
@@ -8259,11 +8270,14 @@ function cfFlagTexture(kind) {
   const c = cv.getContext('2d');
   if (kind === 'demon') {
     // ---- 恶魔旗：暗红渐变底 + 血纹 + 骨白恶魔头（尖角/血红眼/獠牙）----
+    // 【fix590·2026-11-29·用户："把恶魔旗弄得再亮一点，不然看不清楚"】
+    // 原来底色 #6a1209→#190303 夜里配 Lambert 材质几乎全黑。提亮到鲜明血红，
+    // 再在布面材质上加 emissiveMap 自发光（见 makeBattleFlag），夜里也能看清骷髅。
     const gr = c.createLinearGradient(0, 0, 0, H);
-    gr.addColorStop(0, '#6a1209'); gr.addColorStop(0.5, '#3d0a06'); gr.addColorStop(1, '#190303');
+    gr.addColorStop(0, '#c22e1c'); gr.addColorStop(0.5, '#8e1b10'); gr.addColorStop(1, '#5a0e08');
     c.fillStyle = gr; c.fillRect(0, 0, W, H);
     // 血纹（斜向细条，让旗面不平）
-    c.strokeStyle = 'rgba(160,36,22,0.45)';
+    c.strokeStyle = 'rgba(255,86,54,0.55)';
     for (let i = 0; i < 8; i++) {
       c.lineWidth = 1 + (i % 3);
       c.beginPath(); c.moveTo(-10 + i * 34, 0); c.lineTo(30 + i * 34, H); c.stroke();
@@ -8348,8 +8362,15 @@ function makeBattleFlag(kind, x, z, poleH) {
   // 布面：左边缘贴杆，向右展开 2.7m；12×6 段够做飘动又几乎不耗性能
   const clothGeo = new THREE.PlaneGeometry(2.7, 1.72, 12, 6);
   clothGeo.translate(1.35, 0, 0);
+  // 【fix590】恶魔旗夜里看不清：Lambert 只吃环境光，夜战几乎全黑。
+  // 恶魔旗用同一张贴图做 emissiveMap 自发光（强度 0.85），骷髅/血红眼在夜里也发亮；
+  // 城市旗保持原样（夜里有阵地火把照着，且不该抢恶魔旗的视觉焦点）。
+  const _flagTex = cfFlagTexture(kind);
   const clothMat = new THREE.MeshLambertMaterial({
-    map: cfFlagTexture(kind), side: THREE.DoubleSide, transparent: true, alphaTest: 0.02
+    map: _flagTex, side: THREE.DoubleSide, transparent: true, alphaTest: 0.02,
+    emissive: new THREE.Color(kind === 'demon' ? 0xffffff : 0x000000),
+    emissiveMap: (kind === 'demon' ? _flagTex : null),
+    emissiveIntensity: (kind === 'demon' ? 0.85 : 0)
   });
   const cloth = new THREE.Mesh(clothGeo, clothMat);
   cloth.position.set(0.1, poleH - 1.02, 0);
@@ -25504,6 +25525,21 @@ function shoot(w, count) {
         if (perp < 4.8 && Math.abs(ry - milHeli.y) < 3.4 && t < bd) { bd = t; best = { k: 'heli', o: milHeli }; hs = false; }
       }
     }
+    // 【fix590·2026-11-29·用户："敌方飞碟打到之后不减耐久，它是可以被打炸的，和直升机一样"】
+    // 根因：testV() 有"弹道离地 2.6m 内才算命中"的限制，而异族飞碟巡航在 24m 高空，
+    // 所以玩家所有子弹都从它下方穿过去 —— 耐久永远不掉。军方直升机早在 fix549 就有
+    // 独立 3D 判定，异族飞碟漏了。这里补同样的判定；飞碟在 cars 里有 110 耐久，
+    // 命中走 damageCar()（真实枪械伤害），打满就 explodeCar() 炸成残骸并收掉地面光斑。
+    for (const v of cars) {
+      if (v.exploded || !v.isAlien || !v.isHelicopter) continue;
+      const ox = v.x - px, oz = v.z - pz;
+      const t = ox * dx + oz * dz;
+      if (t <= 0 || t >= w.range || t >= bd) continue;
+      const perp = Math.abs(ox * dz - oz * dx);
+      const ry = muzzleY + t * slope;
+      const vy = (v.group && v.group.position) ? v.group.position.y : v.y;
+      if (perp < 4.6 && Math.abs(ry - vy) < 3.6) { bd = t; best = { k: 'ufo', o: v }; hs = false; }
+    }
     // 【fix524】建筑是实体：如果墙比人/车更近，这发子弹先打在墙上，墙后目标不受伤。
     const bh = buildingHit(dx, dz, Math.min(bd, w.range));
     if (bh && bh.dist < bd) { bd = bh.dist; best = { k: 'bld', o: { x: bh.x, z: bh.z }, hy: bh.y, b: bh.b }; hs = false; }
@@ -25538,6 +25574,17 @@ function shoot(w, count) {
         if (perp < 4.8 && Math.abs(ry - milHeli.y) < 3.4) arr.push({ k: 'heli', o: milHeli, t });
       }
     }
+    // 【fix590】狙击穿透同样要能打中高空异族飞碟（和上面的 ray() 判定保持一致）
+    for (const v of cars) {
+      if (v.exploded || !v.isAlien || !v.isHelicopter) continue;
+      const ox = v.x - px, oz = v.z - pz;
+      const t = ox * dx + oz * dz;
+      if (t <= 0 || t > limit) continue;
+      const perp = Math.abs(ox * dz - oz * dx);
+      const ry = muzzleY + t * slope;
+      const vy = (v.group && v.group.position) ? v.group.position.y : v.y;
+      if (perp < 4.6 && Math.abs(ry - vy) < 3.6) arr.push({ k: 'ufo', o: v, t });
+    }
     arr.sort((a, b) => a.t - b.t);
     return arr;
   };
@@ -25556,6 +25603,15 @@ function shoot(w, count) {
     // 爆不爆仍然只看 burn 计数（FIRE_BOOM_AT=15 次命中才炸），外观阶段照旧 2s 烟 / 4s 火苗 / 8s 明火。
     else if (hit.k === 'car') { damageCar(hit.o, CAR_HIT_DMG, true); hitCarPassenger(hit.o, dmg); igniteVehicle(hit.o, 1); }
     else if (hit.k === 'heli') damageMilHeli(dmg);   // 【fix549】军方直升机可以被打下来
+    // 【fix590】异族飞碟：走 damageCar 的真实伤害（durability 110，打满爆炸），
+    // 命中火花要在机体真实高度上爆，不能掉在脚下地面。
+    else if (hit.k === 'ufo') {
+      try {
+        const _vy = (hit.o.group && hit.o.group.position) ? hit.o.group.position.y : hit.o.y;
+        spawnBurst(hit.o.x, hit.o.z, 0xffcc55, 6, _vy);
+      } catch (e) {}
+      damageCar(hit.o, dmg, true);
+    }
     else if (hit.k === 'gas') explodeGasBarrel(hit.o);
     // 【fix524】建筑挡子弹：不扣血、不点燃、不触发爆炸，火花由 shoot() 的落点统一生成
     else if (hit.k === 'bld') { /* solid wall: 弹头留在墙上 */ }
@@ -25720,6 +25776,19 @@ spawnShockRing(hx, ey, hz, 1.2, 12, 0.5, 0xffc45a);
     if (milHeli) {
       const hd = Math.hypot(milHeli.x - hx, milHeli.y - ey, milHeli.z - hz);
       if (hd < R) damageMilHeli(Math.max(24, at(hd) * 2.5));
+    }
+    // 【fix590】异族飞碟：上面 damageVehicle 对 cars 用平面距离 + 高度衰减 vFade，
+    // 火箭弹炸在 24m 高的飞碟脚下时伤害几乎衰减到 0。这里补 3D 判定，
+    // 和军方直升机同一待遇，让火箭弹也能实打实把飞碟炸下来。
+    for (const v of cars) {
+      if (v.exploded || !v.isAlien || !v.isHelicopter) continue;
+      const vy = (v.group && v.group.position) ? v.group.position.y : v.y;
+      const hd = Math.hypot(v.x - hx, vy - ey, v.z - hz);
+      if (hd < R) {
+        const dmg = Math.min(36, Math.max(24, at(hd) * 2.5));
+        damageCar(v, dmg, true);
+        try { spawnBurst(v.x, v.z, 0xffaa33, 12, vy); } catch (e) {}
+      }
     }
     return;
   }
