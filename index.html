@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261129-fix590-nightlights-ufodamage-demonflag-glow">
+<meta name="cf-build" content="20261129-fix591-remove-helipad-fp-toast">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -7871,26 +7871,11 @@ var AIRLINER = null;
       solid(ax + 5.6, az + 1.2, 2.4, 0.9, y, 0.7);
     }
 
-    // (11) 直升机停机坪：圆形混凝土盘 + H 标识 + 边灯；贴地不拦人
-    {
-      const hx = -60, hz = -318, y = gy(hx, hz);
-      const pad = new THREE.Mesh(new THREE.CircleGeometry(8.2, 28), concrete);
-      pad.rotation.x = -Math.PI / 2; pad.position.set(hx, y + 0.07, hz); scene.add(pad);
-      const ring = new THREE.Mesh(new THREE.RingGeometry(7.4, 8.0, 28), new THREE.MeshLambertMaterial({ color: 0xd8c96a }));
-      ring.rotation.x = -Math.PI / 2; ring.position.set(hx, y + 0.1, hz); scene.add(ring);
-      // H：两竖一横（共用一份材质，别在循环里 new）
-      const markMat = new THREE.MeshLambertMaterial({ color: 0xe8e4d4 });
-      putB(boxG(0.5, 0.05, 3.4), markMat, hx - 1.2, y + 0.13, hz);
-      putB(boxG(0.5, 0.05, 3.4), markMat, hx + 1.2, y + 0.13, hz);
-      putB(boxG(2.4, 0.05, 0.5), markMat, hx, y + 0.13, hz);
-      const lampMat = new THREE.MeshLambertMaterial({ color: 0xffb347 });
-      for (let a = 0; a < 8; a++) {
-        const ang = a / 8 * Math.PI * 2;
-        putB(boxG(0.22, 0.16, 0.22), lampMat,
-             hx + Math.cos(ang) * 8.6, y + 0.1, hz + Math.sin(ang) * 8.6);
-      }
-    }
-
+    // (11) 【fix591·2026-11-29·用户："战场怎么会出现一个直升机停靠的标志 H"】
+    // 原在这里(-60,-318，阵地前沿)造了圆形混凝土盘 + 黄圈 + 白 H + 8 盏边灯，
+    // 纯视觉装饰（不拦人、无功能依赖），但摆在阻击战场中央既突兀又像现代设施，
+    // 破坏阵地战氛围。整块删除；军事基地/机场真正的直升机停机坪不受影响。
+    //
     // (12) 油料库：三只卧式油罐 + 支架 + 输油管 + 防爆堤
     {
       const ox = -130, oz = -534, y = gy(ox, oz);
@@ -15364,7 +15349,16 @@ function acceptQuest(id) {
     q.invMode = PROGRESS.invLost ? 'attack' : 'defend';
     // 【fix582·2026-11-27·用户："接受这个阻击任务之后，自动进入第一人称的状态"】
     // 只管入侵任务，其它任务视角不变；setViewMode 内部有幂等判断，已经是第一人称就啥也不做。
-    try { setViewMode(true); } catch (e) { console.error('[invFP]', e); }
+    // 【fix591·2026-11-29·用户："接任务后屏幕中显示自动进入第一人称……就和减耐久一样，
+    //   不是整个屏幕，只是跳出来文字"】原来 setViewMode() 走的是 setHint（HUD 顶部那行
+    //   "第三人称：背后跟随视角"，还误导成第三人称），既不是屏幕中间、也不是飘字。
+    //   这里在确实切到第一人称后补一条 floatText 飘字（和掉耐久同款、2 秒淡出），
+    //   不碰 overlay 整屏遮罩；已是第一人称则不重复弹。
+    try {
+      const _wasFP = !!PROGRESS.firstPerson;
+      setViewMode(true);
+      if (!_wasFP) floatText('已自动进入第一人称', '#8fd6ff');
+    } catch (e) { console.error('[invFP]', e); }
     try { openInvDeploy(); } catch (e) { console.error('[invDeploy]', e); }
   }
 }
