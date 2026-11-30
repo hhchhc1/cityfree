@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix594-real-deployment-flank">
+<meta name="cf-build" content="20261130-fix595-demonflag-magicmodel-loot">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -1535,6 +1535,9 @@ var INV588_PICKUPS = [];
 var INV588_BUFF = { atkT: 0, defT: 0, magicT: 0, magicPrev: null };
 var INV588_FLAG = { stage: 0, x: 0, z: 0 };
 var INV588_PICKUP_T = 0;
+// 【fix595·2026-11-30】万花筒碎片/子弹持久化状态。碎片和子弹数量放在 INV 背包里，
+// owned 单独存：临时战场拾取的 magic 不能变成永久武器，只有 925 碎片合成才算真正拥有。
+var CF595_MAGIC = { owned: false, lastAmmoT: 0, noAmmoT: 0 };
 // 把目标/点位夹回战场内部：玩家站在城里时，敌人最多压到战壕南沿，不再追进城市。
 function inv588Clamp(p, pad) {
   const d = (typeof pad === 'number') ? pad : 0;
@@ -1562,7 +1565,8 @@ function inv588TankHitsTall(x, z, r, gy) {
 // 原来各分支只认 resident 和 cop，所以军方飞机坦克完全不会被敌人打掉。
 function inv588DamageTarget(tgt, dmg, gun, fromX, fromZ, attacker) {
   if (!tgt) return;
-  if (tgt.player) { npcShotPlayer(dmg, fromX, fromZ, gun || 'rifle'); return; }
+  // 【fix595】把攻击者传下去：只有异族入侵者/敌方载具打玩家才用红色 hostile 弹道。
+  if (tgt.player) { npcShotPlayer(dmg, fromX, fromZ, gun || 'rifle', false, attacker); return; }
   if (tgt.isCop) { try { hitCop(tgt.cop || tgt, dmg, 'npc'); } catch (e) {} return; }
   if (tgt.isMilHeli) { try { damageMilHeli(dmg); } catch (e) {} return; }
   if (tgt.isMilTank) {
@@ -8430,7 +8434,9 @@ function makeInvFlagGuardGlow(x, z) {
 (function buildBattleFlags() {
   try {
     INV_FLAGS.city = makeBattleFlag('city', INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z, 5.6);
-    INV_FLAGS.demon = makeBattleFlag('demon', INV_FLAGS.demonHome.x, INV_FLAGS.demonHome.z, 5.0);
+    // 【fix595·2026-11-30·用户："让这个恶魔旗子再高一点"】原 5.0m 在沙色战场里容易被沙袋/人物挡住，
+    // 抬到 7.4m，旗面随 poleH 一起上移，远距离和夜间都能一眼看到敌旗。
+    INV_FLAGS.demon = makeBattleFlag('demon', INV_FLAGS.demonHome.x, INV_FLAGS.demonHome.z, 7.4);
     INV_FLAGS.demon.group.rotation.y = Math.PI;
     // 【fix580】旗位高亮：开战后提醒玩家「这里失守就输」
     INV_FLAGS.guardGlow = makeInvFlagGuardGlow(INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z);
@@ -12424,7 +12430,7 @@ function weaponWorldScale() { return 1.50; }   // 真实尺寸 → 人物比例�
 function weaponLenFix(key) {
   var T = {
     pistol: 0.65, smg: 0.72, rifle: 1.00, shotgun: 1.00, sniper: 1.00, rpg: 0.77, ak47: 0.90,
-    rpg4: 0.95, minigun: 1.05,   // 【2026-10-13】四联火箭筒按真实双握把长度校准；加特林六管更长
+    rpg4: 0.95, minigun: 1.05, magic: 1.02,   // 【fix595】万花筒四管+水晶核心，长度接近加特林
     knife: 0.77, bat: 0.94, axe: 0.85, sword: 0.80, hammer: 0.63, chainsaw: 0.58, katana: 0.63, nunchaku: 0.83
   };
   return T[key] || 1;
@@ -12438,7 +12444,7 @@ function getWeaponMakers() {
   if (!WEAPON_MAKERS) WEAPON_MAKERS = {
     pistol: makePistolModel, smg: makeSmgModel, rifle: makeRifleModel,
     shotgun: makeShotgunModel, sniper: makeSniperModel, rpg: makeRpgModel,
-    rpg4: makeRpg4Model, minigun: makeMinigunModel,   // 【2026-10-13】四联火箭筒 + 加特林
+    rpg4: makeRpg4Model, minigun: makeMinigunModel, magic: makeMagicModel,   // 【fix595】万花筒也要有实体模型
     knife: makeKnifeModel, bat: makeBatModel, axe: makeAxeModel,
     sword: makeSwordModel, hammer: makeHammerModel, chainsaw: makeChainsawModel,
     katana: makeKatanaModel, nunchaku: makeNunchakuModel, ak47: makeAk47Model
@@ -12983,6 +12989,50 @@ function makeMinigunModel() {
   // 准星
   var fpost = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.018, 6), wSteelDark());
   fpost.position.set(0, 0.092, 0.205); g.add(fpost);
+  g.add(wpPin(0.003, 0.070, wSteel(), 0, 0.040, 0.060));
+  return g;
+}
+// 【fix595·2026-11-30·用户："万花筒武器怎么没有模型"】
+// 原来 WEAPONS.magic 只有 model:'rifle' 这个字符串，但 WEAPON_MAKERS 里没有 magic，
+// makeWeaponByKey() 直接返回 null → 第一/第三人称手里都是空的。
+// 这里做一把真正的"四管棱镜枪"：紫色机匣 + 中央发光水晶 + 四根不同口径枪管 + 握把。
+function makeMagicModel() {
+  var g = new THREE.Group();
+  var purple = wm(0x6a3f9e), violet = wm(0x9d7bff), dark = wm(0x241b33);
+  // 机匣：多边切面的棱镜块，比普通步枪更"魔法"
+  var recv = wpProfile([[-0.070, 0.026], [0.150, 0.026], [0.165, 0.070], [-0.055, 0.080]], 0.086, purple, 0.010);
+  g.add(recv);
+  var topPlate = wpBox(0.070, 0.018, 0.160, violet);
+  topPlate.position.set(0, 0.086, 0.040); g.add(topPlate);
+  // 中央万花筒核心：紫色八面体水晶（合并后顶点色仍会保留亮紫）
+  var core = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0),
+    wm(0xff57ff, { emissive: 0xff57ff, emissiveIntensity: 0.6 }));
+  core.position.set(0, 0.060, 0.030); g.add(core);
+  var ring = new THREE.Mesh(new THREE.TorusGeometry(0.066, 0.008, 6, 16), violet);
+  ring.rotation.y = Math.PI / 2; ring.position.set(0, 0.060, 0.030); g.add(ring);
+  // 四根枪管：对应步枪/霰弹/加特林/火箭，口径和颜色各不相同
+  var tubes = [
+    { x: -0.030, y: 0.072, r: 0.011, c: 0x8fd6ff, l: 0.330 },
+    { x:  0.030, y: 0.072, r: 0.017, c: 0xffcc66, l: 0.300 },
+    { x: -0.030, y: 0.034, r: 0.010, c: 0xffffff, l: 0.360 },
+    { x:  0.030, y: 0.034, r: 0.024, c: 0xff8844, l: 0.270 }
+  ];
+  for (var i = 0; i < 4; i++) {
+    var t = tubes[i];
+    var barrel = wpTube(t.r, t.r, t.l, wm(t.c), 12);
+    barrel.position.set(t.x, t.y, 0.165 + t.l / 2); g.add(barrel);
+    var muzzle = wpTube(t.r * 1.25, t.r * 1.25, 0.024, dark, 12);
+    muzzle.position.set(t.x, t.y, 0.165 + t.l); g.add(muzzle);
+  }
+  // 前端固定环 + 侧面能量弹匣 + 握把/扳机
+  var brace = new THREE.Mesh(new THREE.TorusGeometry(0.050, 0.007, 6, 18), violet);
+  brace.position.set(0, 0.053, 0.470); g.add(brace);
+  var cell = wpBox(0.058, 0.082, 0.100, wm(0xff57ff));
+  cell.position.set(0, -0.020, -0.010); g.add(cell);
+  var cellCap = wpBox(0.062, 0.012, 0.104, dark);
+  cellCap.position.set(0, 0.026, -0.010); g.add(cellCap);
+  g.add(wpGrip(0, 0.016, -0.078, 0.100, 0.30, dark));
+  g.add(wpTrigger(0, 0.014, -0.048, 0.95));
   g.add(wpPin(0.003, 0.070, wSteel(), 0, 0.040, 0.060));
   return g;
 }
@@ -14334,11 +14384,14 @@ function cleanupInvasion() {
   // 【fix588】战场限时补给与强化不跨任务残留：没拾完的包直接消失，手上的奇袭武器退回原武器。
   try { inv588RemovePickups(); } catch (e) {}
   try {
-    if (currentWeapon === 'magic') {
+    // 【fix595】只清临时战场万花筒；925 碎片合成的永久武器保留在背包/手里。
+    if (INV588_BUFF.magicT > 0 && !CF595_MAGIC.owned && currentWeapon === 'magic') {
       const back = INV588_BUFF.magicPrev && WEAPONS[INV588_BUFF.magicPrev] ? INV588_BUFF.magicPrev : 'fist';
       equipWeapon(back);
     }
-    const _mi = ownedWeapons.indexOf('magic'); if (_mi >= 0) ownedWeapons.splice(_mi, 1);
+    if (!CF595_MAGIC.owned) {
+      const _mi = ownedWeapons.indexOf('magic'); if (_mi >= 0) ownedWeapons.splice(_mi, 1);
+    }
     INV588_BUFF.atkT = 0; INV588_BUFF.defT = 0; INV588_BUFF.magicT = 0; INV588_BUFF.magicPrev = null;
   } catch (e) {}
   // 【fix575】入侵结束清掉军方支援载具（直升机/坦克），避免它们失去外敌目标后继续追玩家
@@ -14582,8 +14635,10 @@ var INV588_PICKUP_SPOTS = [
   { k: 'def',     x: 118,  z: -416 }, { k: 'medkit',  x: -18,  z: -462 },
   { k: 'stamkit', x: 96,   z: -496 }
 ];
-var INV588_PICKUP_COLOR = { medkit: 0x4dff7a, stamkit: 0x5cc8ff, magic: 0xff57ff, atk: 0xff5a3c, def: 0xffd54a };
-var INV588_PICKUP_NAME = { medkit: '血包', stamkit: '体力包', magic: '奇袭万花筒', atk: '攻击强化', def: '防御强化' };
+var INV588_PICKUP_COLOR = { medkit: 0x4dff7a, stamkit: 0x5cc8ff, magic: 0xff57ff, atk: 0xff5a3c, def: 0xffd54a,
+                            magicshard: 0xff57ff, magicammo: 0x9d7bff };
+var INV588_PICKUP_NAME = { medkit: '血包', stamkit: '体力包', magic: '奇袭万花筒', atk: '攻击强化', def: '防御强化',
+                           magicshard: '万花筒碎片', magicammo: '万花筒子弹' };
 function inv588RemovePickups() {
   for (const p of INV588_PICKUPS) {
     try { scene.remove(p.group); } catch (e) {}
@@ -14591,13 +14646,18 @@ function inv588RemovePickups() {
   INV588_PICKUPS.length = 0;
   INV588_PICKUP_T = 0;
 }
-function inv588MakePickup(kind, x, z) {
+function inv588MakePickup(kind, x, z, amount) {
   const gy = terrainHeight(x, z);
   const g = new THREE.Group(); g.position.set(x, gy + 0.9, z);
   const col = INV588_PICKUP_COLOR[kind] || 0xffffff;
   try {
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 0),
-      new THREE.MeshBasicMaterial({ color: col, fog: false }));
+    // 【fix595】碎片做成尖四面体、子弹做成横躺弹壳，和八面体补给一眼区分。
+    let geo;
+    if (kind === 'magicshard') geo = new THREE.TetrahedronGeometry(0.52, 0);
+    else if (kind === 'magicammo') geo = new THREE.CylinderGeometry(0.20, 0.20, 0.72, 8);
+    else geo = new THREE.OctahedronGeometry(0.52, 0);
+    const core = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, fog: false }));
+    if (kind === 'magicammo') core.rotation.z = Math.PI / 2;
     g.add(core);
     const halo = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.96, 20),
       new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.65,
@@ -14605,7 +14665,8 @@ function inv588MakePickup(kind, x, z) {
     halo.rotation.x = -Math.PI / 2; halo.position.y = -0.78; g.add(halo);
   } catch (e) {}
   scene.add(g);
-  const p = { kind: kind, x: x, z: z, group: g, life: 70, t: Math.random() * 6 };
+  const p = { kind: kind, x: x, z: z, group: g, life: 70, t: Math.random() * 6,
+              amount: (typeof amount === 'number' ? amount : 1) };
   INV588_PICKUPS.push(p);
   return p;
 }
@@ -14613,8 +14674,33 @@ function inv588SpawnPickups() {
   inv588RemovePickups();
   for (const s of INV588_PICKUP_SPOTS) inv588MakePickup(s.k, s.x, s.z);
 }
-function inv588ApplyPickup(kind) {
+// 【fix595】万花筒碎片/子弹：拾取进背包，925 碎片自动合成永久武器，之后只掉子弹。
+function cf595TryAssemble() {
+  if (CF595_MAGIC.owned || invCount('magicshard') < 925) return false;
+  invAdd('magicshard', -925);
+  CF595_MAGIC.owned = true;
+  if (ownedWeapons.indexOf('magic') < 0) ownedWeapons.push('magic');
+  try { equipWeapon('magic'); } catch (e) {}
+  try { floatText('万花筒已凑齐！', '#ff57ff'); } catch (e) {}
+  try { setHint('925 个碎片合成奇袭万花筒：以后只掉子弹，开火按 1 秒 1 发消耗'); } catch (e) {}
+  try { saveGame(); renderShop(); } catch (e) {}
+  return true;
+}
+function cf595DropInvaderLoot(x, z) {
+  if (!invasionActive) return;
+  let kind, amount = 1;
+  if (!CF595_MAGIC.owned && Math.random() < 0.55) {
+    kind = 'magicshard';
+  } else {
+    kind = 'magicammo';
+    amount = 3 + Math.floor(Math.random() * 6);   // 3~8 发
+  }
+  const jx = x + (Math.random() - 0.5) * 2.2, jz = z + (Math.random() - 0.5) * 2.2;
+  inv588MakePickup(kind, jx, jz, amount);
+}
+function inv588ApplyPickup(kind, amount) {
   const nm = INV588_PICKUP_NAME[kind] || '补给';
+  const n = (typeof amount === 'number' && amount > 0) ? amount : 1;
   if (kind === 'medkit') { player.hp = player.maxHp; try { floatText('生命已回满', '#7dff9b'); } catch (e) {} }
   else if (kind === 'stamkit') { player.stamina = player.maxStamina; try { floatText('体力已回满', '#8fd6ff'); } catch (e) {} }
   else if (kind === 'atk') {
@@ -14623,10 +14709,24 @@ function inv588ApplyPickup(kind) {
     INV588_BUFF.defT = 30; try { floatText('防御强化 · 30秒', '#ffe06b'); } catch (e) {}
   } else if (kind === 'magic') {
     INV588_BUFF.magicT = 25;
-    if (currentWeapon !== 'magic') INV588_BUFF.magicPrev = currentWeapon;
+    if (currentWeapon !== 'magic' && !CF595_MAGIC.owned) INV588_BUFF.magicPrev = currentWeapon;
     if (ownedWeapons.indexOf('magic') < 0) ownedWeapons.push('magic');
     try { equipWeapon('magic'); } catch (e) {}
     try { floatText('奇袭万花筒 · 25秒', '#ff8cff'); } catch (e) {}
+  } else if (kind === 'magicshard') {
+    invAdd('magicshard', 1);
+    try { floatText('万花筒碎片 +1（背包 ' + invCount('magicshard') + '/925）', '#ff8cff'); } catch (e) {}
+    try { sfx('coin'); saveGame(); } catch (e) {}
+    // 凑满 925 直接合成，合成提示不能被下面的"拾取"覆盖。
+    if (cf595TryAssemble()) return;
+    try { setHint('拾取万花筒碎片 +1（已进背包，' + invCount('magicshard') + '/925）'); } catch (e) {}
+    return;
+  } else if (kind === 'magicammo') {
+    invAdd('magicammo', n);
+    try { floatText('万花筒子弹 +' + n, '#c99bff'); } catch (e) {}
+    try { setHint('拾取万花筒子弹 +' + n + '（已进背包，开火时每秒消耗 1 发）'); } catch (e) {}
+    try { sfx('coin'); saveGame(); } catch (e) {}
+    return;
   }
   try { sfx('coin'); } catch (e) {}
   try { setHint('拾取 ' + nm + (kind === 'magic' || kind === 'atk' || kind === 'def' ? '，限时生效，到期自动消失' : '')); } catch (e) {}
@@ -14643,7 +14743,7 @@ function inv588TickPickups(dt) {
     }
     const near = Math.hypot(person.position.x - p.x, person.position.z - p.z);
     if (near < 2.4 || p.life <= 0) {
-      if (near < 2.4) inv588ApplyPickup(p.kind);
+      if (near < 2.4) inv588ApplyPickup(p.kind, p.amount);
       try { scene.remove(p.group); } catch (e) {}
       INV588_PICKUPS.splice(i, 1);
     }
@@ -14668,13 +14768,16 @@ function inv588TickBuffs(dt) {
   if (INV588_BUFF.magicT > 0) {
     INV588_BUFF.magicT = Math.max(0, INV588_BUFF.magicT - dt);
     if (INV588_BUFF.magicT === 0) {
-      if (currentWeapon === 'magic') {
+      // 【fix595】只有临时战场武器才收回；925 碎片合成的永久万花筒继续留在手里。
+      if (!CF595_MAGIC.owned && currentWeapon === 'magic') {
         const back = INV588_BUFF.magicPrev && WEAPONS[INV588_BUFF.magicPrev] ? INV588_BUFF.magicPrev : 'fist';
         try { equipWeapon(back); } catch (e) { currentWeapon = back; }
       }
-      const i = ownedWeapons.indexOf('magic'); if (i >= 0) ownedWeapons.splice(i, 1);
+      if (!CF595_MAGIC.owned) {
+        const i = ownedWeapons.indexOf('magic'); if (i >= 0) ownedWeapons.splice(i, 1);
+      }
       INV588_BUFF.magicPrev = null;
-      try { floatText('奇袭万花筒已到期', '#bbbbbb'); } catch (e) {}
+      try { floatText('奇袭万花筒限时效果已到期', '#bbbbbb'); } catch (e) {}
     }
   }
 }
@@ -14892,7 +14995,7 @@ function spawnInvasionForce(q) {
       barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 1.7, -0.8);
       cg.add(barrel);
     } catch (e) {}
-    INV_VEHICLES.push({ group: cg, x: cx, z: cz, shootCd: 1.2 + i * 0.4, heavy: false });
+    INV_VEHICLES.push({ group: cg, x: cx, z: cz, shootCd: 1.2 + i * 0.4, heavy: false, isInvEnemy: true });
   }
   // 重装突击车（2 辆）
   const _heavySpots = [[-150, -470], [146, -470]];
@@ -14920,7 +15023,7 @@ function spawnInvasionForce(q) {
     g.rotation.y = Math.PI;
     scene.add(g);
     try { registerDynamicObject(g); } catch (e) {}
-    INV_VEHICLES.push({ group: g, x: cx, z: cz, shootCd: 2.2 + i, heavy: true, hp: 260 });
+    INV_VEHICLES.push({ group: g, x: cx, z: cz, shootCd: 2.2 + i, heavy: true, hp: 260, isInvEnemy: true });
   }
   // 【fix575】军方出动直升机 + 坦克围剿外敌：直接复用五星通缉那两套 AI，
   // 目标由 milHeliPlayerPos() 在入侵期间自动改成最近外敌（见该函数）。
@@ -14991,6 +15094,11 @@ function updateInvasion(dt, q) {
       // 在 respawn 递减之前，外敌 skipAI 走 updateInvasion，于是死了永远不淡出/不移除。
       // 这里补：死亡外敌 6 秒淡出后从场景移除（尸体数据留在 INVADERS 里仅供计数）。
       if (!v.alive) {
+        // 【fix595】每个入侵者死亡只掉一次：碎片或 3~8 发万花筒子弹，走近自动进背包。
+        if (!v._loot595) {
+          v._loot595 = true;
+          try { cf595DropInvaderLoot(v.x, v.z); } catch (e) {}
+        }
         if (v._fadeT === undefined) v._fadeT = 6;
         v._fadeT -= dt;
         if (v._fadeT <= 0) {
@@ -17133,10 +17241,11 @@ const WEAPONS = {
     desc: '🚀 四联装填，双击「齐发」按钮切换：连发模式点一下打出去 1 发，齐发模式一次 4 发齐射、覆盖一片。每一发都是范围爆炸，适合清场。' },
   // 【2026-10-13】加特林：高射速转管机枪，弹链 100 发（7.62mm），靠持续泼洒火力压制。
   minigun:{ name: '加特林',   type: 'gun',   dmg: 11,  range: 135,  price: 15000, auto: true,  ammo: '762',   fireCd: 0.06, mag: 100, reload: 3.0, bulletSpeed: 220, icon: '🔫', pose: 'rifle' },
-  // 【fix588】战场限时"神奇武器"：不占商店、不耗弹药，一次射击同时喷出多种弹道。
+  // 【fix588】战场限时"神奇武器"：不占商店、一次射击同时喷出多种弹道。
+  // 【fix595】新增 925 碎片永久合成路线：永久持有后开火每秒消耗 1 发万花筒子弹。
   magic:  { name: '奇袭万花筒', type: 'gun', dmg: 34, range: 180, price: 0, auto: true,
-            fireCd: 0.09, magic: true, model: 'rifle', icon: '✨', pose: 'rifle',
-            desc: '战场限时武器：不消耗弹药，一次射出步枪、霰弹、加特林与火箭弹的混合火力。' }
+            fireCd: 0.09, magic: true, model: 'magic', icon: '✨', pose: 'rifle',
+            desc: '一次射出步枪、霰弹、加特林与火箭弹的混合火力。战场拾到的是 25 秒限时版；杀死入侵者收集 925 个碎片可合成永久版，之后只有万花筒子弹能补充，开火按 1 秒 1 发消耗。' }
 };
 // 命中部位倍率：头 2.5 / 身 1.0 / 腿 0.6（狙击枪 oneShot 时忽略倍率，见 shoot()）
 const ZONE_MULT = { head: 2.5, body: 1.0, leg: 0.6 };
@@ -20362,7 +20471,7 @@ const SHOP_CATS = [
 // ===== 【fix564·2026-11-22】血包 / 体力包 + 背包 =====
 // 用户："再在道具里加2个道具，分别是血包和体力包，购买即使用，可以回满血或者体力，
 //   但是额度有限一个昼夜只能买一次，再加一个背包的选项，里面放着已经拥有的道具，可以直接使用"
-var INV = { medkit: 0, stamkit: 0 };     // 背包里的消耗品数量（成就奖励会往里塞）
+var INV = { medkit: 0, stamkit: 0, magicshard: 0, magicammo: 0 };   // 【fix595】新增万花筒碎片/子弹
 var INV_BUY_DAY = {};                    // 每种道具上次购买的 worldDay（一个昼夜限购一次）
 const PACK_DEF = {
   medkit:  { key: 'medkit',  name: '血包',   price: 600, desc: '立即把生命值回满。购买即使用，一个昼夜只能买一次。' },
@@ -20372,6 +20481,23 @@ const PACK_DEF = {
   defpack: { key: 'defpack', name: '防御强化包', price: 2400, desc: '立即获得 60 秒防御力 +35（大幅减伤）。购买即生效，一个昼夜只能买一次。' }
 };
 var PACK_KEYS = ['medkit', 'stamkit', 'atkpack', 'defpack'];   // 【fix589】统一的道具 key 列表（商店/背包/存档共用）
+// 【fix595】万花筒碎片/子弹只进背包、不上商店售卖，所以单独一列，不塞 PACK_KEYS。
+var CF595_BAG_KEYS = ['magicshard', 'magicammo'];
+var CF595_BAG_DEF = {
+  magicshard: { key: 'magicshard', name: '万花筒碎片', icon: '🔮',
+    effect: '925 个可合成永久奇袭万花筒' },
+  magicammo:  { key: 'magicammo', name: '万花筒子弹', icon: '✨',
+    effect: '永久万花筒开火时每秒消耗 1 发' }
+};
+function cf595BagAction(k) {
+  if (k === 'magicshard') {
+    if (cf595TryAssemble()) { renderShop(); return; }
+    setHint('碎片还不够：' + invCount('magicshard') + '/925');
+  } else if (k === 'magicammo') {
+    if (!CF595_MAGIC.owned) { setHint('先用 925 个碎片合成万花筒，子弹才能派上用场'); return; }
+    equipWeapon('magic'); renderShop();
+  }
+}
 function invCount(k) { return (INV && typeof INV[k] === 'number') ? INV[k] : 0; }
 function invAdd(k, n) { if (!INV) INV = {}; INV[k] = Math.max(0, invCount(k) + n); }
 // 从背包里使用一个（不花金币）
@@ -20824,6 +20950,24 @@ function buildShopData() {
       desc: pd.desc + '背包里的道具不花金币，点下面的「使用」立刻生效。'
     });
   }
+  // 【fix595】万花筒碎片/子弹：外敌掉落拾取后进入这里；碎片满 925 可一键合成。
+  for (const k of CF595_BAG_KEYS) {
+    const n = invCount(k);
+    if (n <= 0 && !(k === 'magicammo' && CF595_MAGIC.owned)) continue;
+    const bd = CF595_BAG_DEF[k];
+    SHOP_CATS[5].items.push({
+      key: k, icon: bd.icon, name: bd.name + ' ×' + n, price: 0,
+      owned: true, equipped: false, bag: true, bagCount: n, bagAction595: true,
+      stats: [
+        { label: '数量', val: n + (k === 'magicshard' ? ' / 925' : ' 发'), cls: 'pos' },
+        { label: '用途', val: bd.effect },
+        { label: '来源', val: '击杀异族入侵者掉落' }
+      ],
+      desc: k === 'magicshard'
+        ? '每个入侵者死亡可能掉落 1 个碎片，走近自动进背包。攒够 925 个点下方按钮合成永久奇袭万花筒，合成后敌人只掉子弹。'
+        : '每个入侵者死亡可能掉落 3~8 发子弹，走近自动进背包。永久万花筒开火时每 1 秒消耗 1 发，限时战场版不消耗。'
+    });
+  }
   if (!SHOP_CATS[5].items.length) {
     SHOP_CATS[5].items.push({
       key: '__bagempty', icon: '🎒', name: '背包是空的', price: 0,
@@ -21208,8 +21352,20 @@ function renderShopDetail(item) {
   // 【fix564】背包栏：显示"使用"（不花金币），满了/空背包给出对应提示
   if (shopCat === 'bag') {
     if (item.bagEmpty) { btnClass = 'no-buy'; btnText = '背包是空的'; }
-    else {
-      const _full = (item.key === 'medkit') ? (player.hp >= player.maxHp) : (player.stamina >= player.maxStamina);
+    else if (item.bagAction595) {
+      btnAct = 'bagaction595';
+      if (item.key === 'magicshard') {
+        const _ok595 = invCount('magicshard') >= 925 && !CF595_MAGIC.owned;
+        btnClass = _ok595 ? 'can-buy' : 'no-buy';
+        btnText = _ok595 ? '合成万花筒（925/925）' : '合成万花筒（' + invCount('magicshard') + '/925）';
+      } else {
+        btnClass = CF595_MAGIC.owned ? 'can-buy' : 'no-buy';
+        btnText = CF595_MAGIC.owned ? '装备奇袭万花筒' : '需先合成万花筒';
+      }
+    } else {
+      // 【fix595】原来 atkpack/defpack 被误判成体力包，体力满时按钮写"已经满了"。
+      const _full = (item.key === 'medkit' && player.hp >= player.maxHp)
+                 || (item.key === 'stamkit' && player.stamina >= player.maxStamina);
       if (_full) { btnClass = 'no-buy'; btnText = '已经满了，先留着'; }
       else { btnClass = 'can-buy'; btnText = '使用（背包 ×' + invCount(item.key) + '）'; btnAct = 'usebag'; }
     }
@@ -21233,6 +21389,7 @@ function renderShopDetail(item) {
   if (shopCat === 'bag') { try { shopViewStop(); } catch (e) {} } else shopViewShow(shopCat, item.key);
   document.getElementById('shopBuyBtn').addEventListener('click', () => {
     if (btnAct === 'usebag') { if (usePack(item.key)) renderShop(); else renderShop(); return; }
+    if (btnAct === 'bagaction595') { cf595BagAction(item.key); return; }
     if (btnAct === 'recall') { switchToCar(item.key); renderShop(); return; }
     if (btnAct === 'unequip') { unequipClothes(item.key); return; }
     if (btnAct === 'equip') {
@@ -22294,13 +22451,17 @@ const CAR_BULLET_DMG = { fist: 0, pistol: 0.45, revolver: 0.45, shotgun: 1.3, sm
 // 坦克碾压：原来碰一下就 explodeCar（一辆车都扛不住），现在改成双方都掉耐久。
 const CAR_TANK_CRUSH_DMG = 11;   // 被坦克碾压的车每次掉多少耐久
 const CAR_TANK_SELF_DMG = 7;    // 坦克自己每次碾压掉多少耐久（很重，压一辆车代价不小）
-// 【fix586】"玩家掉血却没看到子弹光束"兜底：任何一次 npcShotPlayer 都保证有一条
-// 指向玩家的红色弹道。各分支自己已经画过曳光弹的，用"同一射手 220ms 内不再重复画"去重。
+// 【fix595】用户："只有异族入侵的敌人的子弹轨迹能是红色，警察和npc不能。"
+// fix586 给所有 npcShotPlayer 都补了红色弹道，导致普通路人/城管/警察打玩家也红。
+// 现在按攻击者判断：invader / 敌方火力点 / 异族载具才 red，其余恢复普通黄色弹道。
 var _lastHostileTracer = { x: null, z: null, t: 0 };
+function invHostileShooter(u) {
+  return !!(u && (u.isInvader || u.isInvEnemy || u.isAlien || (u.veh && u.veh.isAlien)));
+}
 function npcShotPlayer(dmg, fromX, fromZ, gun, fromCop, fromUnit) {
   // 【fix580】入侵期间城管/士兵的子弹一律不落到玩家身上（外敌不传 fromUnit，不受影响）
   if (invAllyAttacker(fromUnit)) return;
-  // 【fix586】近战没有弹道；远程统一补一条醒目的红色曳光弹到玩家当前位置
+  // 近战没有弹道；远程补一条曳光弹，颜色按射手阵营决定。
   if (gun !== 'melee' && typeof fromX === 'number' && typeof fromZ === 'number') {
     const _now = performance.now();
     const _same = _lastHostileTracer.x !== null &&
@@ -22310,8 +22471,10 @@ function npcShotPlayer(dmg, fromX, fromZ, gun, fromCop, fromUnit) {
         const _py = (state === 'drive' && currentCar && !currentCar.exploded)
           ? (currentCar.group ? currentCar.group.position.y + 1.0 : 1.0)
           : (person.position.y + 1.1);
+        const _red = invHostileShooter(fromUnit);
+        const _kind = _red ? ('hostile:' + (gun || 'pistol')) : (gun || 'pistol');
         spawnTracer(fromX, terrainHeight(fromX, fromZ) + 1.35, fromZ,
-          person.position.x, _py, person.position.z, 'hostile:' + (gun || 'pistol'), 0.55);
+          person.position.x, _py, person.position.z, _kind, _red ? 0.55 : 0.32);
       } catch (e) {}
       _lastHostileTracer = { x: fromX, z: fromZ, t: _now };
     }
@@ -25437,9 +25600,25 @@ window.__colStats = function () {
 };
 window.__fxCar = function () { try { const c = cars.find(v => !v.exploded); if (!c) return 'no car'; explodeCar(c); return 'ok @' + Math.round(c.x) + ',' + Math.round(c.z); } catch (e) { return String(e); } };
 
-// 【fix588】奇袭万花筒：一次按下同时喷 7 条弹道（步枪/霰弹/加特林/火箭），
-// 不消耗弹药、不穿墙（hasLineOfSight 兜底）、不打友军（damageResident 内部 invPlayerImmune 兜底）。
+// 【fix588】奇袭万花筒：一次按下同时喷多种弹道（步枪/霰弹/加特林/火箭），
+// 不穿墙（hasLineOfSight 兜底）、不打友军（damageResident 内部 invPlayerImmune 兜底）。
+// 【fix595】限时战场版不耗弹药；925 碎片合成的永久版按 1 秒 1 发消耗背包子弹。
 function inv588MagicVolley(w) {
+  if (CF595_MAGIC.owned && !(INV588_BUFF.magicT > 0)) {
+    const nowMs = performance.now();
+    if (!CF595_MAGIC.lastAmmoT || nowMs - CF595_MAGIC.lastAmmoT >= 1000) {
+      if (invCount('magicammo') <= 0) {
+        if (!CF595_MAGIC.noAmmoT || nowMs - CF595_MAGIC.noAmmoT > 2500) {
+          CF595_MAGIC.noAmmoT = nowMs;
+          try { floatText('万花筒子弹耗尽', '#c99bff'); } catch (e) {}
+          try { setHint('万花筒子弹耗尽：击杀入侵者有概率掉落子弹，背包里攒够就能继续开火'); } catch (e) {}
+        }
+        return;
+      }
+      invAdd('magicammo', -1);
+      CF595_MAGIC.lastAmmoT = nowMs;
+    }
+  }
   const aim = aimDirection();
   const px = person.position.x, pz = person.position.z, my = (person.position.y || 0) + 1.35;
   const baseA = Math.atan2(aim.x, aim.z);
@@ -32260,6 +32439,13 @@ hudStyle(stFillEl, 'stWidth', 'width', (isDevOn() ? 100 : (player.stamina / play
       const mtxt = mz ? (magOf(currentWeapon) + ' / ' + mz + '　(' + have + ')') : (have + '');
       const rtxt = isReloading(currentWeapon) ? '　[换弹中]' : '';
       hudText(ammoHudEl, 'ammoText', curW.name + '　' + (AMMO[curW.ammo] ? AMMO[curW.ammo].name : curW.ammo) + ' × ' + mtxt + rtxt);
+    } else if (currentWeapon === 'magic') {
+      // 【fix595】永久万花筒显示背包子弹；战场拾取的限时版显示剩余秒数。
+      hudDisplay(ammoHudEl, 'ammoDisplay', state === 'walk' ? 'block' : 'none');
+      const _magicTxt = (INV588_BUFF.magicT > 0)
+        ? ('限时 ' + Math.ceil(INV588_BUFF.magicT) + ' 秒')
+        : (invCount('magicammo') + ' 发');
+      hudText(ammoHudEl, 'ammoText', '奇袭万花筒　万花筒子弹 × ' + _magicTxt);
     } else hudDisplay(ammoHudEl, 'ammoDisplay', 'none');
     drawMinimap();
   // 【fix178】点左上角小地图 → 显示当前实时坐标（再点一次收起）
@@ -32361,7 +32547,9 @@ function saveGame() {
     ammo: { ...ammoCount }, missions: { ...missions }, drivingId: state === 'drive' && currentCar ? currentCar.saveId : null,
     progress: { tankUnlocked: !!PROGRESS.tankUnlocked, flightPass: !!PROGRESS.flightPass, devMode: !!PROGRESS.devMode, firstPerson: !!PROGRESS.firstPerson, vehicleFreeLook: !!PROGRESS.vehicleFreeLook, motoJump: !!PROGRESS.motoJump, gfx: PROGRESS.gfx || 'auto', invLost: !!PROGRESS.invLost },
     achv: { done: ACHY.done, count: ACHY.count, folkSeen: ACHY.folkSeen, tpFree: ACHY.tpFree },   // 【fix507】成就进度持久化
-    inventory: { medkit: invCount('medkit'), stamkit: invCount('stamkit'), atkpack: invCount('atkpack'), defpack: invCount('defpack') },   // 【fix564/fix589】背包消耗品
+    inventory: { medkit: invCount('medkit'), stamkit: invCount('stamkit'), atkpack: invCount('atkpack'), defpack: invCount('defpack'),
+                 magicshard: invCount('magicshard'), magicammo: invCount('magicammo') },   // 【fix564/fix589/fix595】背包消耗品+万花筒材料
+    magicOwned: !!CF595_MAGIC.owned,   // 【fix595】永久万花筒是否合成
     invBuyDay: { medkit: (INV_BUY_DAY.medkit === undefined ? -1 : INV_BUY_DAY.medkit), stamkit: (INV_BUY_DAY.stamkit === undefined ? -1 : INV_BUY_DAY.stamkit),
                  atkpack: (INV_BUY_DAY.atkpack === undefined ? -1 : INV_BUY_DAY.atkpack), defpack: (INV_BUY_DAY.defpack === undefined ? -1 : INV_BUY_DAY.defpack) },
     hqGuards: GANG_HQ_GUARDS.map(g => ({ alive: !!g.alive, hp: g.hp })),
@@ -32459,8 +32647,13 @@ function restoreSaveGame() {
   wanted = Math.max(0, Math.min(6, saveNumber(data.wanted, 0, 0, 6)));
   wantedDecay = saveNumber(data.wantedDecay, 0, 0, 200);
   if (wanted >= 6 - 1e-6) { civilRage = true; milHeliKilled = true; milTankKilled = true; }
-  const validWeapons = Array.isArray(data.ownedWeapons) ? data.ownedWeapons.filter(k => WEAPONS[k]) : ['fist'];
+  // 【fix595】永久万花筒必须先于武器列表恢复；临时战场版即使被存档也一律剔除。
+  CF595_MAGIC.owned = !!data.magicOwned;
+  const validWeapons = Array.isArray(data.ownedWeapons)
+    ? data.ownedWeapons.filter(k => WEAPONS[k] && (k !== 'magic' || CF595_MAGIC.owned))
+    : ['fist'];
   ownedWeapons.splice(0, ownedWeapons.length, ...(validWeapons.includes('fist') ? validWeapons : ['fist', ...validWeapons]));
+  if (CF595_MAGIC.owned && ownedWeapons.indexOf('magic') < 0) ownedWeapons.push('magic');
   // 服饰：先做"互斥清理 + 已下架回收"（2026-10-12 新增规则）。
   // 老存档里可能同部位穿了多件、或还穿着已下架的暗影披风 —— 这里保留最贵的一件，
   // 其余按原价退金币，玩家不会因为规则变更吃亏。
@@ -32501,7 +32694,11 @@ function restoreSaveGame() {
       INV.stamkit = saveNumber(data.inventory.stamkit, 0, 0, 9999);
       INV.atkpack = saveNumber(data.inventory.atkpack, 0, 0, 9999);   // 【fix589】
       INV.defpack = saveNumber(data.inventory.defpack, 0, 0, 9999);
+      // 【fix595】万花筒碎片/子弹（上限放宽到 99999，方便攒 925）
+      INV.magicshard = saveNumber(data.inventory.magicshard, 0, 0, 99999);
+      INV.magicammo = saveNumber(data.inventory.magicammo, 0, 0, 99999);
     }
+    CF595_MAGIC.owned = !!data.magicOwned;
     if (data.invBuyDay && typeof data.invBuyDay === 'object') {
       if (typeof data.invBuyDay.medkit === 'number') INV_BUY_DAY.medkit = data.invBuyDay.medkit;
       if (typeof data.invBuyDay.stamkit === 'number') INV_BUY_DAY.stamkit = data.invBuyDay.stamkit;
