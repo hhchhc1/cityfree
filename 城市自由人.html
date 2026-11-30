@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix592-keep-traffic-out-of-battlefield">
+<meta name="cf-build" content="20261130-fix593-corpses-allyvehicles-reinforce-ufo">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -14193,6 +14193,18 @@ function nearestInvader(x, z, maxD) {
     const dx = v.x - x, dz = v.z - z, d2 = dx * dx + dz * dz;
     if (d2 < bd) { bd = d2; best = v; }
   }
+  // 【fix593】用户："市民不打敌方坦克" —— 把异族战车/飞碟也纳入友军目标。
+  // 返回轻量包装对象（不往 car 上写字段）：alive/hp 镜像载具状态，.veh 指真实载具，
+  // 让现有"追近→开火"分支照常工作；伤害在 chaseAndAttack/fireNpcShot 里按 isAlien 走 damageCar。
+  if (typeof ALIEN_VEHICLES !== 'undefined') {
+    for (const c of ALIEN_VEHICLES) {
+      if (!c || c.exploded) continue;
+      const dx = c.x - x, dz = c.z - z, d2 = dx * dx + dz * dz;
+      if (d2 >= bd) continue;
+      bd = d2;
+      best = { x: c.x, z: c.z, alive: true, down: false, hp: 1, isAlien: true, veh: c, radius: c.radius };
+    }
+  }
   return best;
 }
 // 【fix576d】异族的可选目标：市民/帮派/军方支援 + 警察。
@@ -14423,7 +14435,9 @@ function spawnAlienVehicles() {
     scene.add(_spot);
     const v = {
       group: g, x: ax, z: az, angle: 0, radius: 3.8, topSpeed: 42, accel: 15,
-      durability: 110, damage: 0, isHelicopter: true, isAlien: true,
+      // 【fix593·2026-11-30·用户："大大增强敌方飞碟的耐久"】110 → 420：
+      // 加特林一发 0.8 耐久要 500 发才打爆，配合新增的击落奖励，飞碟成为真正需要集火的硬目标。
+      durability: 420, damage: 0, isHelicopter: true, isAlien: true,
       flyHeight: 0, flyVy: 0, shootCd: 0, cannonCd: 0, rotorAngle: 0,
       _hoverSpot: _spot, _hoverT: Math.random() * 6,
       fixed: true, noSave: true, exploded: false
@@ -14456,23 +14470,9 @@ function spawnInvaderAt(x, z, wp) {
   const gy = terrainHeight(x, z);
   g.position.set(x, gy, z);
   g.rotation.y = Math.atan2(-x, -z);
-  // 【fix588·2026-11-28·用户："把敌方士兵的最外围弄一圈黄边，这样更好确认"】
-  // 每个外敌脚下加一圈发光黄环 + 腰部一条细黄带。只加 2 个 Mesh/人，桌面 50 / 手机 34
-  // 人也就 100 个轻量 BasicMaterial 物件，不碰灯光池，手机帧率不受影响。
-  try {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.62, 16),
-      new THREE.MeshBasicMaterial({ color: 0xffd21f, transparent: true, opacity: 0.9,
-        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
-    );
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.07; g.add(ring);
-    const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.44, 0.44, 0.14, 12, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffd21f, transparent: true, opacity: 0.72,
-        side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })
-    );
-    band.position.y = 1.05; g.add(band);
-  } catch (e) {}
+  // 【fix593·2026-11-30·用户："我说的黄色光环去掉"】
+  // fix588 给每个外敌加的脚下发光黄环 + 腰部黄带已删除。尸体倒地后黄环变成一排黄色半圆弧
+  // 留在地上（截图里满地都是），既不像尸体也不利于辨认；外敌本就有恶魔角+红眼，不需要黄边。
   scene.add(g);
   const v = {
     group: g, x: x, z: z, angle: g.rotation.y,
@@ -14897,6 +14897,19 @@ function updateInvasion(dt, q) {
       // 【fix583】原来只有 alive===false 才放平，被炮弹震成 down=true 但仍活着的外敌
       // 就一直站着（skipAI 又不递减 downT 起身）。现在 down 或已死一律先放平，杜绝"站尸"。
       if (v.group && v.group.rotation.x < 0.5) v.group.rotation.x = Math.PI / 2;
+      // 【fix593】用户："敌方死了尸体还在" —— 根因：updateResident 开头 `if (r.isInvader) return;`
+      // 在 respawn 递减之前，外敌 skipAI 走 updateInvasion，于是死了永远不淡出/不移除。
+      // 这里补：死亡外敌 6 秒淡出后从场景移除（尸体数据留在 INVADERS 里仅供计数）。
+      if (!v.alive) {
+        if (v._fadeT === undefined) v._fadeT = 6;
+        v._fadeT -= dt;
+        if (v._fadeT <= 0) {
+          if (v.group && v.group.parent) v.group.parent.remove(v.group);
+          v.group.visible = false;
+        } else if (v._fadeT < 1.5 && v.group) {
+          try { fadeFigure(v.group, Math.max(0, v._fadeT / 1.5)); } catch (e) {}
+        }
+      }
       continue;
     }
     // 【fix576d】目标选择重写（用户："有的怎么不会攻击呢，好像卡到那里一样""不要让异族知道玩家"
@@ -15162,8 +15175,9 @@ function updateInvasion(dt, q) {
       c.fightCd = 1.0;
       sfxNear('shoot', c.x, c.z, 50);
       spawnTracer(c.x + dx / d * 1.2, 1.3, c.z + dz / d * 1.2, tgt.x, 1.0, tgt.z, 'pistol');
-      tgt.hp -= 7;
-      if (tgt.hp <= 0) killResident(tgt, c);
+      // 【fix593】警察也打敌方载具：走 damageCar，包装对象的 hp 不当真人扣。
+      if (tgt.isAlien && tgt.veh) { try { damageCar(tgt.veh, 9, false); } catch (e) {} }
+      else { tgt.hp -= 7; if (tgt.hp <= 0) killResident(tgt, c); }
     }
   }
   // 【fix576d】进度 = 累计击杀数（不再按"场上还剩几个"算）；死一个补一个，直到配额打完
@@ -15175,9 +15189,14 @@ function updateInvasion(dt, q) {
   for (const v of INVADERS) if (v.alive && !v.down) aliveNow++;
   const _cap = (q.invMode === 'attack') ? (isMobile ? 24 : 34) : (isMobile ? 34 : 50);
   invasionSpawnTick -= dt;
-  if (invasionSpawnTick <= 0 && aliveNow < _cap && invasionKilled + aliveNow < invasionTotal) {
+  // 【fix593·2026-11-30·用户："战斗一段时间后就没有源源不断的敌方异族士兵了"】
+  // 根因：原条件 `invasionKilled + aliveNow < invasionTotal` 把**场上活人**也算进配额，
+  // 于是 58/64 时场上只要还有 6 个活人就停止补兵；那几个散在地图角落够不到，观感就是断兵。
+  // 现在配额只按"累计击杀"判定胜利，补兵只看 `invasionKilled < invasionTotal` 且未满 CAP，
+  // 一直补满场面，直到击杀数真正达标。
+  if (invasionSpawnTick <= 0 && aliveNow < _cap && invasionKilled < invasionTotal) {
     invasionSpawnTick = 0.45;   // 【fix581】补兵间隔减半，打掉一个很快补上，场面不会打空
-    const _n = Math.min(_cap - aliveNow, 5, invasionTotal - invasionKilled - aliveNow);
+    const _n = Math.min(_cap - aliveNow, 5);
     for (let k = 0; k < _n; k++) {
       const _sx = (Math.random() - 0.5) * 220;
       const _sz = INV_SPAWN_Z + (Math.random() - 0.5) * 26;
@@ -22071,6 +22090,16 @@ spawnShockRing(v.x, _wy, v.z, 1.2, 11, 0.55, 0xffc45a);
     if (v.saveId === 'fixed-limo-white') fixedLimoRespawnIn2 = FIXED_LIMO_RESPAWN_SEC;
     else fixedLimoRespawnIn = FIXED_LIMO_RESPAWN_SEC;
   }
+  // 【fix593】异族载具（敌方战车/飞碟）打爆：屏幕飘字提示 + 金币/经验奖励。
+  // 注意必须放在军方重生计时之前拦截：异族战车 isTank、飞碟 isHelicopter，原来会误触发军方载具重生。
+  if (v.isAlien) {
+    const _isUfo = !!v.isHelicopter;
+    try { floatText(_isUfo ? '击落敌方飞碟！' : '击毁敌方战车！', '#ffd54f'); } catch (e) {}
+    try { setHint(_isUfo ? '敌方飞碟已被击落！' : '敌方异族战车已被击毁！'); } catch (e) {}
+    try { gold += 900; addXp(220); } catch (e) {}
+    try { achCount('kills', 1); } catch (e) {}
+    return;   // 异族载具不进军方重生计时
+  }
   // 军用载具（直升机/坦克）打爆后同样按倒计时重生归位
   if (v.isHelicopter || v.isTank) militaryRespawnIn = MILITARY_RESPAWN_SEC;
 }
@@ -25330,8 +25359,18 @@ function inv588MagicVolley(w) {
     { k: 'minigun', d: 11, s:  0.050, r: 150, rkt: false },
     { k: 'rocket',  d: 48, s:  0.075, r: 185, rkt: true  }
   ];
+  // 【fix593·2026-11-30·用户："奇袭万花筒有散弹枪的子弹么，没有的话加上"】
+  // 原来 specs 里那条 shotgun 只是单发弹道（和步枪没区别）。现在展开成 6 颗扇形霰弹：
+  // 每颗独立散布 ±0.13rad、独立射程/伤害，近距离能一发糊一片，真正有霰弹枪手感。
+  const volley = [];
   for (const sp of specs) {
-    const a = baseA + sp.s + (Math.random() - 0.5) * 0.022;
+    if (sp.k !== 'shotgun') { volley.push(sp); continue; }
+    for (let i = 0; i < 6; i++) {
+      volley.push({ k: 'shotgun', d: 15, s: sp.s + (i - 2.5) * 0.052, r: 60, rkt: false });
+    }
+  }
+  for (const sp of volley) {
+    const a = baseA + sp.s + (Math.random() - 0.5) * (sp.k === 'shotgun' ? 0.05 : 0.022);
     const dx = Math.sin(a), dz = Math.cos(a);
     let travel = sp.r * (0.82 + Math.random() * 0.18);
     let hv = null, hd = travel;
@@ -26161,10 +26200,31 @@ function fireNpcShot(r, dx, dz) {
   sfxNear('shoot', r.x, r.z, 50);
   spawnTracer(r.x + dx * 1.2, 1.3, r.z + dz * 1.2, r.x + dx * 18, 0.8, r.z + dz * 18, 'pistol');
   spawnBurst(r.x + dx * 1.2, r.z + dz * 1.2, 0xffff88, 4);
+  // 【fix593】用户："市民不打敌方坦克" —— 友军开枪沿射线也要能打到异族战车/飞碟。
+  // 原来 fireNpcShot 只扫 _gridNpc（纯人形），敌方载具在 cars 里，永远打不到。
+  if (invasionActive && !best) {
+    let bv = null, bvt = 18;
+    for (const v of ALIEN_VEHICLES) {
+      if (!v || v.exploded) continue;
+      const vx = v.x - r.x, vz = v.z - r.z;
+      const t2 = vx * dx + vz * dz;
+      if (t2 < 0.5 || t2 > bvt) continue;
+      if (Math.abs(vx * dz - vz * dx) > (v.radius || 3)) continue;
+      if (!hasLineOfSight(r.x, r.z, v.x, v.z, null)) continue;
+      bvt = t2; bv = v;
+    }
+    if (bv) {
+      try { damageCar(bv, Math.max(3, dmg * 0.8), false); } catch (e) {}
+      best = bv;
+    }
+  }
   if (best) {
-    best.hp -= dmg;
-    if (best.hp <= 0) killResident(best, r);
-    else spawnBurst(best.x, best.z, 0xff4444, 5);
+    if (best.isAlien) { /* 敌方载具已在上面 damageCar 处理 */ }
+    else {
+      best.hp -= dmg;
+      if (best.hp <= 0) killResident(best, r);
+      else spawnBurst(best.x, best.z, 0xff4444, 5);
+    }
   }
 }
 // ignoreVeh：忽略某辆车（玩家自己开的车），不把它当障碍物。
@@ -26434,8 +26494,9 @@ function chaseAndAttack(r, dt, tx, tz, onHit, ignoreVeh, ty) {
     const moveSpd = _mv.los ? 1.8 : 4.6;   // 绕墙时走快一点，别磨磨蹭蹭
     if (d > meleeRange + 2) {
       if (!_mv.los) { r.angle = Math.atan2(_mv.x, _mv.z); r.group.rotation.y = r.angle; }
-      const p = { x: r.x + _mv.x * moveSpd * dt, z: r.z + _mv.z * moveSpd * dt };
-      collideNpc(p, 0.4, r); clampCity(p); r.x = p.x; r.z = p.z;
+      // 【fix593】用户："防守方的市民、城管、基地守卫怎么都会被铁丝网阻挡" ——
+      // 原来这里裸调 collideNpc，撞上铁丝网/沙袋就原地抖。改用 npcAdvance 走九档绕障 + 卡住起跳。
+      npcAdvance(r, _mv.x, _mv.z, moveSpd * dt);
       r.group.position.x = r.x; r.group.position.z = r.z;
     }
     r.phase = (r.phase || 0) + dt * 5;
@@ -26476,8 +26537,8 @@ function chaseAndAttack(r, dt, tx, tz, onHit, ignoreVeh, ty) {
       // 【fix545】隔墙时沿墙绕行（否则会一直顶着墙原地跑，永远打不到人）
       const _mv = npcMoveDirCached(r, tx, tz, dt, ignoreVeh);
       if (!_mv.los) { r.angle = Math.atan2(_mv.x, _mv.z); r.group.rotation.y = r.angle; }
-      const p = { x: r.x + _mv.x * runSpd * dt, z: r.z + _mv.z * runSpd * dt };
-      collideNpc(p, 0.4, r); clampCity(p); r.x = p.x; r.z = p.z;
+      // 【fix593】奔跑模式同样改 npcAdvance，铁丝网/沙袋前会绕会跳，不再原地顶住。
+      npcAdvance(r, _mv.x, _mv.z, runSpd * dt);
       r.group.position.x = r.x; r.group.position.z = r.z;
       r.phase = (r.phase || 0) + dt * 14;  // 奔跑动画更快
     } else if (r.attackCd <= 0) {
@@ -26759,7 +26820,8 @@ function updateResident(r, dt) {
     const tgt = r.hateTarget;
     // 脱离距离 30 → 85m：要跟着追，别一离开视线就各自散伙（团结的关键）
     const _fGiveUp = (typeof invasionActive !== 'undefined' && invasionActive) ? 900 : FACTION_HATE_GIVEUP;
-    if (!tgt.alive || Math.hypot(tgt.x - r.x, tgt.z - r.z) > _fGiveUp) {
+    // 【fix593】敌方载具被击爆后包装对象的 alive 恒为 true，需看真实载具 exploded 才算目标失效。
+    if (!tgt.alive || (tgt.isAlien && tgt.veh && tgt.veh.exploded) || Math.hypot(tgt.x - r.x, tgt.z - r.z) > _fGiveUp) {
       r.hate = null; r.hateTarget = null;
     } else {
       const fd = Math.hypot(tgt.x - r.x, tgt.z - r.z);
@@ -26777,7 +26839,11 @@ function updateResident(r, dt) {
         animateHuman(r.group, r.phase || 0, 0, r.ranged || 'fist', true, 0, 0);
       } else if (fd < 2.5 && r.attackCd <= 0) {
         r.attackCd = 0.8;
-        if (tgt.hp !== undefined) {
+        // 【fix593】近战打到敌方载具：走 damageCar，不能拿包装对象的 hp 当真人扣。
+        if (tgt.isAlien && tgt.veh) {
+          try { damageCar(tgt.veh, 26, false); } catch (e) {}
+          spawnBurst(tgt.x, tgt.z, 0xffaa33, 6);
+        } else if (tgt.hp !== undefined) {
           tgt.hp -= 8 + Math.random() * 7;
           spawnBurst(tgt.x, tgt.z, 0xff4444, 4);
           if (tgt.hp <= 0) {
