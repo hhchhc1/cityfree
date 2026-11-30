@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix598-magicpickup-loot-view">
+<meta name="cf-build" content="20261130-fix599-magicdamage-flags">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -8354,38 +8354,47 @@ function makeBattleFlag(kind, x, z, poleH) {
   const g = new THREE.Group();
   const gy0 = terrainHeight(x, z);
   g.position.set(x, gy0, z);
-  const poleMat = new THREE.MeshLambertMaterial({ color: 0x7a7466 });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.115, poleH, 8), poleMat);
+  // 【2026-11-30·fix599·用户："把己方和敌方的旗子加大加高加亮"】
+  // 原旗面 2.7×1.72m，夜里城市旗完全不自发光；现在统一放大到 4.0×2.4m，
+  // 旗杆加粗、杆顶金球加大，两面旗都加贴图自发光，远处和夜战都能一眼看到。
+  const clothW = 4.0, clothH = 2.4;
+  const poleMat = new THREE.MeshLambertMaterial({ color: 0x8a8270 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, poleH, 10), poleMat);
   pole.position.y = poleH / 2; g.add(pole);
-  const goldMat = new THREE.MeshLambertMaterial({ color: 0xd8b24a });
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), goldMat);
-  cap.position.y = poleH + 0.1; g.add(cap);
+  const goldMat = new THREE.MeshLambertMaterial({ color: 0xe8c45a, emissive: 0x6a4a10, emissiveIntensity: 0.55 });
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), goldMat);
+  cap.position.y = poleH + 0.12; g.add(cap);
   const baseMat = new THREE.MeshLambertMaterial({ color: 0x4a4640 });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, 0.22, 10), baseMat);
-  base.position.y = 0.11; g.add(base);
-  // 布面：左边缘贴杆，向右展开 2.7m；12×6 段够做飘动又几乎不耗性能
-  const clothGeo = new THREE.PlaneGeometry(2.7, 1.72, 12, 6);
-  clothGeo.translate(1.35, 0, 0);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.58, 0.26, 12), baseMat);
+  base.position.y = 0.13; g.add(base);
+  // 布面：左边缘贴杆，向右展开 4.0m；16×8 段够做飘动又几乎不耗性能
+  const clothGeo = new THREE.PlaneGeometry(clothW, clothH, 16, 8);
+  clothGeo.translate(clothW / 2, 0, 0);
   // 【fix590】恶魔旗夜里看不清：Lambert 只吃环境光，夜战几乎全黑。
   // 恶魔旗用同一张贴图做 emissiveMap 自发光（强度 0.85），骷髅/血红眼在夜里也发亮；
   // 城市旗保持原样（夜里有阵地火把照着，且不该抢恶魔旗的视觉焦点）。
   const _flagTex = cfFlagTexture(kind);
   const clothMat = new THREE.MeshLambertMaterial({
     map: _flagTex, side: THREE.DoubleSide, transparent: true, alphaTest: 0.02,
-    emissive: new THREE.Color(kind === 'demon' ? 0xffffff : 0x000000),
-    emissiveMap: (kind === 'demon' ? _flagTex : null),
-    emissiveIntensity: (kind === 'demon' ? 0.85 : 0)
+    // 【fix599】两面旗都自发光：恶魔旗 1.15，城市旗 0.6；夜里不再只剩一根黑杆。
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: _flagTex,
+    emissiveIntensity: (kind === 'demon' ? 1.15 : 0.60)
   });
   const cloth = new THREE.Mesh(clothGeo, clothMat);
-  cloth.position.set(0.1, poleH - 1.02, 0);
+  cloth.position.set(0.1, poleH - clothH / 2 - 0.15, 0);
   g.add(cloth);
   registerDynamicObject(g);   // 旗面每帧动顶点，绝不能被静态合批吃掉
   scene.add(g);
   return {
-    group: g, cloth, clothGeo, pole, poleH, kind, x, z, baseY: gy0,
+    group: g, cloth, clothGeo, pole, poleH, clothW, clothH, kind, x, z, baseY: gy0,
     basePos: clothGeo.attributes.position.array.slice(0),   // 原始顶点，飘动时按它算
     t: Math.random() * 6, drop: 0, raise: 1
   };
+}
+// 【fix599】旗面静止时的中心高度：随旗面尺寸自动算，避免放大后压到杆底。
+function flagClothRestY(f) {
+  return f ? f.poleH - (f.clothH || 2.4) / 2 - 0.15 : 0;
 }
 // 布面飘动：越靠自由端摆幅越大；raise=0 时整块收成一条（插旗动画用）
 function waveFlagCloth(f, dt) {
@@ -8393,11 +8402,12 @@ function waveFlagCloth(f, dt) {
   f.t += dt;
   const arr = f.clothGeo.attributes.position.array;
   const base = f.basePos;
-  const amp = 0.26 * (f.raise === undefined ? 1 : f.raise);
+  const amp = 0.34 * (f.raise === undefined ? 1 : f.raise);
   const rise = (f.raise === undefined ? 1 : f.raise);
+  const _cw = f.clothW || 2.7;
   for (let i = 0; i < arr.length; i += 3) {
     const bx = base[i], by = base[i + 1];
-    const k = bx / 2.7;                                  // 0=贴杆 1=自由端
+    const k = bx / _cw;                                  // 0=贴杆 1=自由端
     const kk = k * k;
     arr[i] = bx;
     arr[i + 1] = by * (0.15 + 0.85 * rise) + Math.sin(bx * 1.7 - f.t * 3.1) * 0.05 * kk;
@@ -8433,10 +8443,9 @@ function makeInvFlagGuardGlow(x, z) {
 // 建两面旗（脚本加载期执行一次）
 (function buildBattleFlags() {
   try {
-    INV_FLAGS.city = makeBattleFlag('city', INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z, 5.6);
-    // 【fix595·2026-11-30·用户："让这个恶魔旗子再高一点"】原 5.0m 在沙色战场里容易被沙袋/人物挡住，
-    // 抬到 7.4m，旗面随 poleH 一起上移，远距离和夜间都能一眼看到敌旗。
-    INV_FLAGS.demon = makeBattleFlag('demon', INV_FLAGS.demonHome.x, INV_FLAGS.demonHome.z, 7.4);
+    // 【fix599】城市旗 5.6→8.0m，恶魔旗 7.4→10.2m；旗面同步放大到 4.0×2.4m。
+    INV_FLAGS.city = makeBattleFlag('city', INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z, 8.0);
+    INV_FLAGS.demon = makeBattleFlag('demon', INV_FLAGS.demonHome.x, INV_FLAGS.demonHome.z, 10.2);
     INV_FLAGS.demon.group.rotation.y = Math.PI;
     // 【fix580】旗位高亮：开战后提醒玩家「这里失守就输」
     INV_FLAGS.guardGlow = makeInvFlagGuardGlow(INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z);
@@ -8444,8 +8453,9 @@ function makeInvFlagGuardGlow(x, z) {
     try {
       for (const p of [INV_FLAGS.cityPos, INV_FLAGS.demonHome]) {
         const y0 = terrainHeight(p.x, p.z);
-        buildings.push({ minX: p.x - 0.28, maxX: p.x + 0.28, minZ: p.z - 0.28, maxZ: p.z + 0.28,
-                         bottom: y0, top: y0 + 5.6 });
+        const ph = (p === INV_FLAGS.cityPos) ? INV_FLAGS.city.poleH : INV_FLAGS.demon.poleH;
+        buildings.push({ minX: p.x - 0.30, maxX: p.x + 0.30, minZ: p.z - 0.30, maxZ: p.z + 0.30,
+                         bottom: y0, top: y0 + ph });
       }
     } catch (e) {}
   } catch (e) { try { console.error('[battleFlags]', e); } catch (e2) {} }
@@ -8465,7 +8475,8 @@ function applyInvFlagState() {
     F.demon.raise = 1;
   } else {
     F.city.group.visible = true;
-    F.city.cloth.position.y = F.city.poleH - 1.02;
+    // 【fix599】旗面变大后不能再用固定 -1.02，否则会压到杆底；按实际布面高度重算。
+    F.city.cloth.position.y = flagClothRestY(F.city);
     F.city.cloth.rotation.z = 0;
     // 【fix576d】胜利定格会把恶魔旗藏起来，这里必须显式恢复，否则打赢一次之后恶魔旗永远消失
     F.demon.group.visible = true;
@@ -18163,13 +18174,13 @@ function startInvFlagCutscene(capture) {
   F.demon.group.visible = true;
   F.demon.raise = 1;
   F.city.group.visible = true;
-  F.city.cloth.position.y = F.city.poleH - 1.02;
+  F.city.cloth.position.y = flagClothRestY(F.city);
   F.city.cloth.rotation.z = 0;
   invFlagCutscene = {
     capture: !!capture, t: 0, dur: 7.0, planter: planter, planted: false, flagHint: false,
     camFrom: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-    camTo: { x: cp.x + 9.5, y: cy + 4.3, z: cp.z + 11.5 },
-    lookAt: { x: cp.x, y: cy + 2.7, z: cp.z },
+    camTo: { x: cp.x + 10.5, y: cy + 6.2, z: cp.z + 12.5 },
+    lookAt: { x: cp.x, y: cy + 4.6, z: cp.z },
     from: { x: planter ? planter.position.x : cp.x + 3.6, z: planter ? planter.position.z : cp.z - 26 },
     to: { x: cp.x + 1.9, z: cp.z - 0.6 }
   };
@@ -18216,7 +18227,9 @@ function invFlagTick(dt) {
   // ---- 4.0~5.0s 城市旗被降下 ----
   if (S.t > 4.0) {
     const dk = Math.min(1, (S.t - 4.0) / 1.0);
-    F.city.cloth.position.y = (F.city.poleH - 1.02) - dk * (F.city.poleH - 1.7);
+    // 【fix599】旗面放大后，降旗终点也要跟着改，否则只下降几十厘米，看不出"降旗"。
+    const _restY = flagClothRestY(F.city);
+    F.city.cloth.position.y = _restY - dk * (_restY - 1.2);
     F.city.cloth.rotation.z = -dk * 0.55;
   }
   // ---- 4.6~5.8s 恶魔旗插进同一个坑，旗面展开 ----
@@ -18269,7 +18282,7 @@ function startInvWinCutscene(wasAttack) {
   try {
     if (F && F.city) {
       F.city.group.visible = true;
-      F.city.cloth.position.y = F.city.poleH - 1.02;
+      F.city.cloth.position.y = flagClothRestY(F.city);
       F.city.cloth.rotation.z = 0;
     }
     if (F && F.demon) F.demon.group.visible = false;
@@ -18294,13 +18307,13 @@ function invWinTick(dt) {
   const rad = 12.0 - orbit * 2.4;
   const tx = S.cx + Math.sin(ang) * rad;
   const tz = S.cz + Math.cos(ang) * rad;
-  const ty = S.cy + 3.7 - orbit * 1.2;
+  const ty = S.cy + 6.0 - orbit * 1.2;
   camera.position.set(
     S.camFrom.x + (tx - S.camFrom.x) * e,
     S.camFrom.y + (ty - S.camFrom.y) * e,
     S.camFrom.z + (tz - S.camFrom.z) * e
   );
-  camera.lookAt(S.cx, S.cy + 3.1, S.cz);
+  camera.lookAt(S.cx, S.cy + 4.6, S.cz);
   if (Math.abs(camera.fov - 50) > 0.05) { camera.fov = 50; camera.updateProjectionMatrix(); }
   if (S.t >= S.dur - 0.05) finishInvWinCutscene();
 }
@@ -25640,6 +25653,90 @@ window.__colStats = function () {
 };
 window.__fxCar = function () { try { const c = cars.find(v => !v.exploded); if (!c) return 'no car'; explodeCar(c); return 'ok @' + Math.round(c.x) + ',' + Math.round(c.z); } catch (e) { return String(e); } };
 
+// 【2026-11-30·fix599·用户："万花筒打在敌方坦克上怎么不显示掉耐久，它真的有那些子弹的真实伤害么；
+//   战争结束后试了背包里的，打守卫没有伤害"】
+// 根因：fix588 的万花筒只扫描 INVADERS 并只调用 damageResident，所以：
+//   · 敌方坦克/飞碟在 cars 里，永远不在命中列表 → 不掉耐久；
+//   · 战争结束后 INVADERS 已清空 → 打守卫/警察/路人完全没伤害。
+// 修复：抽出统一命中扫描 + 范围结算，覆盖 residents/cops/cars/traffic/policeCars。
+function inv588MagicHitScan(px, pz, dx, dz, range) {
+  let best = null, bd = range;
+  const test = (o, k, width, cy) => {
+    if (!o) return;
+    const ox = o.x - px, oz = o.z - pz;
+    const t = ox * dx + oz * dz;
+    if (t <= 0 || t >= bd) return;
+    if (Math.abs(ox * dz - oz * dx) > width) return;
+    if (!hasLineOfSight(px, pz, o.x, o.z, null)) return;
+    bd = t; best = { k: k, o: o, t: t, cy: cy };
+  };
+  for (const v of residents) {
+    if (!v.alive) continue;
+    if (invasionActive && !v.isInvader) continue;   // 任务中友军不挡万花筒弹道
+    test(v, 'r', 0.95, terrainHeight(v.x, v.z) + 1.05);
+  }
+  for (const c of cops) {
+    if (!c.alive || invasionActive) continue;       // 任务中警察是友军，不挡弹
+    test(c, 'c', 0.95, terrainHeight(c.x, c.z) + 1.05);
+  }
+  for (const v of cars) {
+    if (!v || v.exploded) continue;
+    const cy = (v.group && v.group.position) ? v.group.position.y + 1.2 : terrainHeight(v.x, v.z) + 1.2;
+    test(v, 'car', (v.radius || 1.6) + 0.5, cy);
+  }
+  for (const v of traffic) {
+    if (!v || v.exploded) continue;
+    test(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2);
+  }
+  for (const v of policeCars) {
+    if (!v || v.exploded) continue;
+    test(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2);
+  }
+  return best;
+}
+function inv588MagicBlast(tx, tz, R, dmg, rocket) {
+  const apply = (o, k, dist) => {
+    if (!o) return;
+    const fall = 1 - dist / (R * 1.6);
+    if (fall <= 0) return;
+    const d = Math.max(1, Math.round(dmg * fall));
+    if (k === 'r') {
+      if (o.alive) { try { damageResident(o, d, 'player'); } catch (e) {} }
+    } else if (k === 'c') {
+      if (o.alive) { try { hitCop(o, d, 'player'); } catch (e) {} }
+    } else if (k === 'car') {
+      if (!o.exploded) {
+        try { damageCar(o, d, true); hitCarPassenger(o, d); } catch (e) {}
+      }
+    }
+  };
+  for (const v of residents) {
+    if (!v.alive) continue;
+    if (invasionActive && !v.isInvader) continue;
+    const dist = Math.hypot(v.x - tx, v.z - tz);
+    if (dist <= R) apply(v, 'r', dist);
+  }
+  for (const c of cops) {
+    if (!c.alive || invasionActive) continue;
+    const dist = Math.hypot(c.x - tx, c.z - tz);
+    if (dist <= R) apply(c, 'c', dist);
+  }
+  for (const v of cars) {
+    if (!v || v.exploded) continue;
+    const dist = Math.hypot(v.x - tx, v.z - tz);
+    if (dist <= R) apply(v, 'car', dist);
+  }
+  for (const v of traffic) {
+    if (!v || v.exploded) continue;
+    const dist = Math.hypot(v.x - tx, v.z - tz);
+    if (dist <= R) apply(v, 'car', dist);
+  }
+  for (const v of policeCars) {
+    if (!v || v.exploded) continue;
+    const dist = Math.hypot(v.x - tx, v.z - tz);
+    if (dist <= R) apply(v, 'car', dist);
+  }
+}
 // 【fix588】奇袭万花筒：一次按下同时喷多种弹道（步枪/霰弹/加特林/火箭），
 // 不穿墙（hasLineOfSight 兜底）、不打友军（damageResident 内部 invPlayerImmune 兜底）。
 // 【fix595】限时战场版不耗弹药；925 碎片合成的永久版按 1 秒 1 发消耗背包子弹。
@@ -25685,17 +25782,12 @@ function inv588MagicVolley(w) {
     const a = baseA + sp.s + (Math.random() - 0.5) * (sp.k === 'shotgun' ? 0.05 : 0.022);
     const dx = Math.sin(a), dz = Math.cos(a);
     let travel = sp.r * (0.82 + Math.random() * 0.18);
-    let hv = null, hd = travel;
-    for (const v of INVADERS) {
-      if (!v.alive || v.down) continue;
-      const ox = v.x - px, oz = v.z - pz, t = ox * dx + oz * dz;
-      if (t <= 0 || t >= hd) continue;
-      if (Math.abs(ox * dz - oz * dx) > 2.1) continue;
-      if (!hasLineOfSight(px, pz, v.x, v.z, null)) continue;
-      hv = v; hd = t;
-    }
-    const tx = hv ? hv.x : px + dx * travel, tz = hv ? hv.z : pz + dz * travel;
-    const ty = terrainHeight(tx, tz) + 1.1;
+    // 【fix599】不再只扫 INVADERS：统一扫描人/警察/车/敌方坦克/飞碟。
+    const hit = inv588MagicHitScan(px, pz, dx, dz, travel);
+    const hd = hit ? hit.t : travel;
+    const tx = hit ? hit.o.x : px + dx * travel;
+    const tz = hit ? hit.o.z : pz + dz * travel;
+    const ty = hit ? hit.cy : terrainHeight(tx, tz) + 1.1;
     spawnTracer(px + dx * 0.6, my, pz + dz * 0.6, tx, ty, tz, sp.k, sp.rkt ? 0.5 : 0.34);
     spawnBurst(px + dx * 1.0, pz + dz * 1.0, sp.rkt ? 0xff9944 : 0xffee88, sp.rkt ? 5 : 2, my);
     const flight = Math.max(0.04, Math.min(0.9, hd / 210));
@@ -25705,12 +25797,8 @@ function inv588MagicVolley(w) {
         if (sp.rkt) { try { spawnFireball(tx, ty + 0.5, tz, 0.9, 4.2, 0.4, 0xffaa44); } catch (e) {} }
         const R = sp.rkt ? 6.5 : 3.2;
         const dmg = sp.d * inv588AtkMul();
-        for (const v of INVADERS) {
-          if (!v.alive || v.down) continue;
-          const dd = Math.hypot(v.x - tx, v.z - tz);
-          if (dd > R) continue;
-          try { damageResident(v, Math.round(dmg * (1 - dd / (R * 1.6))), 'player', person); } catch (e) {}
-        }
+        // 【fix599】真实范围伤害：人/警察/载具都走各自伤害入口；载具会显示耐久变化。
+        inv588MagicBlast(tx, tz, R, dmg, sp.rkt);
       } catch (e) {}
     });
   }
