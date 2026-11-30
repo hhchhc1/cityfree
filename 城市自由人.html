@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix603-fence-abort">
+<meta name="cf-build" content="20261130-fix604-invader-medkit">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -14739,6 +14739,13 @@ function cf595DropInvaderLoot(x, z) {
   }
   const jx = x + (Math.random() - 0.5) * 2.2, jz = z + (Math.random() - 0.5) * 2.2;
   inv588MakePickup(kind, jx, jz, amount);
+  // 【2026-11-30·fix604·用户："敌方士兵要也可以掉落血包"】
+  // 入侵者原本在 dropReward() 里被整体跳过，所以只掉碎片/子弹。这里额外给血包：
+  // 平时 30% 概率，玩家半血以下提高到 50%，和普通 NPC 的医疗箱掉率手感接近。
+  const _medChance = (player.hp < player.maxHp * 0.5) ? 0.50 : 0.30;
+  if (Math.random() < _medChance) {
+    dropMedkit(x + (Math.random() - 0.5) * 2.2, z + (Math.random() - 0.5) * 2.2);
+  }
 }
 function inv588ApplyPickup(kind, amount) {
   const nm = INV588_PICKUP_NAME[kind] || '补给';
