@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix596-car-ground-snap">
+<meta name="cf-build" content="20261130-fix597-undefined-n-deploy-hint">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -15038,8 +15038,11 @@ function spawnInvasionForce(q) {
   // 【fix576b】开战就把恶魔旗交给最前排的人；之后每 0.6s 重挑（扛旗的被打死自动换人）
   try { assignInvFlagCarrier(); } catch (e) {}
   // 【fix594】开战提示必须把部署效果说出来，否则玩家会觉得"战前部署没有实质性的用"。
+  // 【2026-11-30·fix597·用户截图反馈"运行错误：N is not defined"】
+  // 根因：fix594 的部署提示误写了不存在的 N；本函数真实击杀配额变量是上面的 NEED。
+  // 修复：改用 NEED，提示数字与任务进度条保持一致，且不会再抛 ReferenceError。
   const _depLine = invDeploySummary()
-    + (_attack ? '，反攻夺回阵地' : '，共同击退 ' + N + ' 名入侵者')
+    + (_attack ? '，反攻夺回阵地' : '，共同击退 ' + NEED + ' 名入侵者')
     + ((INV_ORDERS.police === 'flank' || INV_ORDERS.military === 'flank' || INV_ORDERS.civil === 'flank') ? '；侧翼将插到敌后夹击' : '');
   if (_attack) {
     try { setHint('部署生效：' + _depLine + '；打穿铁丝网缺口把阵地夺回来'); } catch (e) {}
