@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix601-magic-car-los">
+<meta name="cf-build" content="20261130-fix602-tankwreck-abort">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -576,7 +576,7 @@
   .qt-sub { font-size: 11px; color: #9fc4b0; margin-top: 4px; }
   /* 放弃按钮：父级 #questTracker 是 pointer-events:none，所以这里必须显式 auto 才点得到 */
   .qt-abort {
-    pointer-events: auto; -webkit-user-select: none; user-select: none;
+    pointer-events: auto; -webkit-user-select: none; user-select: none; touch-action: manipulation;
     flex: 0 0 auto; padding: 2px 10px; border-radius: 6px; cursor: pointer;
     font-size: 11px; font-weight: bold; letter-spacing: .5px;
     background: rgba(255,90,70,.16); color: #ff9d92;
@@ -15693,7 +15693,9 @@ function abortQuest(id) {
   q.progressValue = 0;
   if (q.checkpoints) for (const c of q.checkpoints) scene.remove(c.group);
   q.checkpoints = null;
-  if (q.id === 'invasion') cleanupInvasion();   // 【fix573】放弃入侵要清掉外敌与军方支援
+  // 【fix602】清场即使抛错也必须继续走后面的 renderQuestTracker，否则任务条还挂着“放弃”，
+  // 玩家会以为按钮没生效；这里单独兜住清理异常。
+  if (q.id === 'invasion') { try { cleanupInvasion(); } catch (e) { try { console.error('[abortInv]', e); } catch (e2) {} } }   // 【fix573】放弃入侵要清掉外敌与军方支援
   sfx('coin');
   renderQuestTracker();
   setHint('已放弃任务：' + q.name);
@@ -15720,8 +15722,11 @@ function renderQuestTracker() {
   // 【fix574b】外族入侵做完领奖后也不再常驻：用户截图里"今天已经做过了，明天再来"一直挂在左上角，
   // 明明已经结束了却占位。现在 cooldown 状态的任务统一不显示（明天光柱会自己刷新，不需要常驻提醒）。
   const active = QUESTS.filter(q => (q.state === 'active' || q.state === 'ready') && q.id !== 'race');
-  if (!active.length) { wrap.innerHTML = ''; return; }
-  wrap.innerHTML = active.map(q => {
+  if (!active.length) {
+    if (wrap._cfLastHtml !== '') { wrap._cfLastHtml = ''; wrap.innerHTML = ''; }
+    return;
+  }
+  const _html = active.map(q => {
     let timerHtml = '', objHtml = q.objectiveText(), bar = '', sub = '';
     if (q.state === 'cooldown') {
       const leftDay = Math.max(0, (q.cooldownUntilDay || 0) - worldDay);
@@ -15753,8 +15758,15 @@ function renderQuestTracker() {
       '<span style="display:flex;align-items:center;gap:8px">' + timerHtml + abortBtn + '</span></div>' +
       '<div class="qt-obj">' + objHtml + '</div>' + bar + sub + '</div>';
   }).join('');
+  // 【2026-11-30·fix602·用户："放弃任务有时候放弃不了"】
+  // 根因：renderQuestTracker 每帧重建 innerHTML，按钮可能在 mousedown 与 mouseup 之间
+  // 被替换掉，手机上点击稍慢就收不到 click → 看起来点了没反应。内容不变就不再重建 DOM。
+  if (wrap._cfLastHtml !== _html) {
+    wrap._cfLastHtml = _html;
+    wrap.innerHTML = _html;
+  }
 }
-// 任务条的 innerHTML 每帧都会被 renderQuestTracker 整体重建，
+// 任务条的 innerHTML 只在内容变化时重建，
 // 所以按钮上不能挂 addEventListener（下一帧就被冲掉了），必须在容器上做事件委托。
 document.getElementById('questTracker').addEventListener('click', e => {
   const b = e.target && e.target.closest ? e.target.closest('[data-abort]') : null;
@@ -30442,9 +30454,13 @@ function spawnMilTank() {
   try { sfx('siren'); } catch (e) {}
   return milTank;
 }
-function clearMilTank() {
+function clearMilTank(keepWreck) {
   if (!milTank) return;
-  try { scene.remove(milTank.group); } catch (e) {}
+  // 【2026-11-30·fix602·用户："军方的坦克打完的残骸是一个小车"】
+  // 根因：updateMilTank 看到 exploded 后立刻 clearMilTank()，把 explodeCar 刚推进 wrecks 的
+  // 坦克 group 从场景移除；玩家只看到旁边被坦克压坏的小车残骸，就以为坦克残骸是小车。
+  // 被打爆时传 keepWreck=true：保留坦克残骸，交给 updateWrecks 的 10 秒计时自然清理。
+  if (!keepWreck) { try { scene.remove(milTank.group); } catch (e) {} }
   const i = cars.indexOf(milTank); if (i >= 0) cars.splice(i, 1);
   milTank = null;
 }
@@ -30492,7 +30508,7 @@ function updateMilTank(dt) {
   }
   if (milTank.exploded) {
     // 被打爆：清掉并进入 45 秒补给冷却，别一炸就刷新的
-    clearMilTank(); milTankCd = 45;
+    clearMilTank(true); milTankCd = 45;   // fix602：保留坦克残骸，别让旁边的小车残骸“冒充”它
     milTankKilled = true;   // 【fix552】双载具都被打爆 → 激起民愤
     setHint('军方坦克已被击毁，短时间内部队不会再派装甲。');
     try { floatText('击毁军方坦克', '#ffd54f'); } catch (e) {}
