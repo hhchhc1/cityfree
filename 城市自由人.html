@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix597-undefined-n-deploy-hint">
+<meta name="cf-build" content="20261130-fix598-magicpickup-loot-view">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -14375,7 +14375,8 @@ function nearestNonInvader(x, z, maxD) {
   }
   return best;
 }
-function cleanupInvasion() {
+// keepView=true：开战前清理上一场残留时不要切视角（紧接着 spawnInvasionForce 会强制第一人称）。
+function cleanupInvasion(keepView) {
   invasionActive = false;
   // 【fix594】每次任务重新允许"侧翼包抄成功"提示，避免上一场弹过后下一场再也看不到。
   _invFlankAnnounced = false;
@@ -14442,6 +14443,17 @@ function cleanupInvasion() {
   // 【fix576b】外敌撤了 → 恶魔旗回敌方集结地（如果阵地没失守）；失守则继续插在己方阵地
   try { assignInvFlagCarrier(); } catch (e) {}
   try { applyInvFlagState(); } catch (e) {}
+  // 【2026-11-30·fix598·用户："战争结束后自动进入第三人称"】
+  // 入侵是强制第一人称任务，胜利/失守/放弃/失败清理时统一恢复第三人称；
+  // 用 silent=true 避免 setViewMode 的通用提示覆盖"你已赶走入侵者"等结算文案。
+  if (!keepView) {
+    try {
+      if (PROGRESS.firstPerson) {
+        setViewMode(false, true);
+        floatText('已恢复第三人称', '#8fd6ff');
+      }
+    } catch (e) {}
+  }
 }
 // ==================== 【fix576e】异族载具 / 飞行器 ====================
 // 用户："让异星入侵者也有那种奇特的那种载具或者飞行物等武器吧，也可以是打中的，
@@ -14651,14 +14663,25 @@ function inv588MakePickup(kind, x, z, amount) {
   const g = new THREE.Group(); g.position.set(x, gy + 0.9, z);
   const col = INV588_PICKUP_COLOR[kind] || 0xffffff;
   try {
-    // 【fix595】碎片做成尖四面体、子弹做成横躺弹壳，和八面体补给一眼区分。
-    let geo;
-    if (kind === 'magicshard') geo = new THREE.TetrahedronGeometry(0.52, 0);
-    else if (kind === 'magicammo') geo = new THREE.CylinderGeometry(0.20, 0.20, 0.72, 8);
-    else geo = new THREE.OctahedronGeometry(0.52, 0);
-    const core = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, fog: false }));
-    if (kind === 'magicammo') core.rotation.z = Math.PI / 2;
-    g.add(core);
+    // 【2026-11-30·fix598·用户："把战场上的万花筒模型也做出来啊"】
+    // 根因：fix588 的战场奇袭万花筒拾取物一直是个通用八面体，玩家看不出是把武器。
+    // 修复：直接复用玩家手里的 makeMagicModel() 四管棱镜枪，缩小成补给大小并缓慢旋转。
+    if (kind === 'magic' && typeof makeMagicModel === 'function') {
+      const mg = makeMagicModel();
+      mg.scale.setScalar(1.45);
+      mg.position.y = 0.02;
+      mg.rotation.y = Math.PI / 2;
+      g.add(mg);
+    } else {
+      // 【fix595】碎片做成尖四面体、子弹做成横躺弹壳，和八面体补给一眼区分。
+      let geo;
+      if (kind === 'magicshard') geo = new THREE.TetrahedronGeometry(0.52, 0);
+      else if (kind === 'magicammo') geo = new THREE.CylinderGeometry(0.20, 0.20, 0.72, 8);
+      else geo = new THREE.OctahedronGeometry(0.52, 0);
+      const core = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, fog: false }));
+      if (kind === 'magicammo') core.rotation.z = Math.PI / 2;
+      g.add(core);
+    }
     const halo = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.96, 20),
       new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.65,
         side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
@@ -14739,7 +14762,11 @@ function inv588TickPickups(dt) {
     if (p.group) {
       p.group.position.y = terrainHeight(p.x, p.z) + 0.9 + Math.sin(p.t * 2.4) * 0.18;
       p.group.rotation.y += dt * 1.3;
-      if (p.group.children[0]) p.group.children[0].rotation.x += dt * 1.6;
+      // 【fix598】万花筒拾取物是整把枪，不能再绕 X 轴翻跟头；改成绕枪身竖轴慢慢转。
+      if (p.group.children[0]) {
+        if (p.kind === 'magic') p.group.children[0].rotation.y += dt * 0.9;
+        else p.group.children[0].rotation.x += dt * 1.6;
+      }
     }
     const near = Math.hypot(person.position.x - p.x, person.position.z - p.z);
     if (near < 2.4 || p.life <= 0) {
@@ -14808,7 +14835,13 @@ function cf589TickBuffs(dt) {
 }
 
 function spawnInvasionForce(q) {
-  cleanupInvasion();
+  cleanupInvasion(true);   // 【fix598】只清残留，不切第三人称（紧接着开战要强制第一人称）
+  // 【2026-11-30·fix598·用户："开战时还是没有提醒 已进入第一人称"】
+  // 根因：fix591 的提示只在"接受任务那一刻"且原本不是第一人称时弹一次；玩家本来就在
+  // 第一人称、或部署面板停留后，提示早已消失，真正开战时看不到。
+  // 修复：点开始阻击/反攻、真正刷兵这一刻再强制一次第一人称，并重新飘字。
+  try { setViewMode(true); } catch (e) {}
+  try { floatText('已进入第一人称', '#8fd6ff'); } catch (e) {}
   invasionActive = true; invasionTick = 0;
   _invFlankAnnounced = false;   // 【fix594】本场侧翼到位提示重新计数
   // 【fix588】每场重置旗手关口播报与限时补给；上一次任务的强化不继承到新战场。
@@ -14972,31 +15005,10 @@ function spawnInvasionForce(q) {
     if (r.hate === 'player') { r.hate = null; r.hateTarget = null; }
   }
   for (const c of cops) { c.huntT = 0; c.aggro = false; c._invTarget = null; }
-  // 【fix575】外敌装甲火力点：战场里 4 辆暗红色敌方军车，架着重机枪朝市区扫射。
-  // 它们是独立对象（不进 cars，玩家撞不到也开不了），由 updateInvasion 统一驱动开火，
-  // 任务结束随 cleanupInvasion 一起消失 —— 满足"外敌也可以有一些载具"且不碰复杂驾驶系统。
-  // 【fix576d·2026-11-26·用户："异族入侵者的很厉害的武器和载具也没弄出来"】
-  // 除了 4 辆运兵机枪车，再加 2 辆重装突击车：更宽的车体 + 旋转炮塔 + 长身管炮，
-  // 打的是爆炸弹（溅射 26 伤害），节奏 3.2s 一发 —— 站在开阔地上挨一发就得找掩体。
-  const _invCarSpots = [[-118, -404], [112, -404], [-52, -352], [58, -352]];
-  for (let i = 0; i < _invCarSpots.length; i++) {
-    const [cx, cz] = _invCarSpots[i];
-    let cg = null;
-    try { cg = makeCar('suv', 0x6e2a22, false); } catch (e) { cg = null; }
-    if (!cg) continue;
-    const cy = terrainHeight(cx, cz);
-    cg.position.set(cx, cy, cz);
-    cg.rotation.y = Math.PI;   // 车头朝南（朝城市）
-    scene.add(cg);
-    try { registerDynamicObject(cg); } catch (e) {}
-    try {
-      const gunMat = new THREE.MeshLambertMaterial({ color: 0x2a2a2a });
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.8, 6), gunMat);
-      barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 1.7, -0.8);
-      cg.add(barrel);
-    } catch (e) {}
-    INV_VEHICLES.push({ group: cg, x: cx, z: cz, shootCd: 1.2 + i * 0.4, heavy: false, isInvEnemy: true });
-  }
+  // 【2026-11-30·fix598·用户截图："不要有图片里这种敌人的会发射子弹的车辆了在战场"】
+  // 根因：fix575 在战场固定刷了 4 辆暗红 SUV 机枪车，外观就是普通民用车 + 车顶枪管，
+  // 和城市车流几乎一样，玩家会误以为是民用车，且它们持续扫射非常突兀。
+  // 修复：整段删除 4 辆轻装机枪车，只保留下面 2 辆重装突击车和异族自己的载具/飞碟。
   // 重装突击车（2 辆）
   const _heavySpots = [[-150, -470], [146, -470]];
   for (let i = 0; i < _heavySpots.length; i++) {
@@ -23773,6 +23785,10 @@ function dropMedkit(x, z) { spawnDrop(x, z, 'medkit', 40); }   // 医疗箱回�
 // 【2026-10-13 用户要求】"残血击杀敌人后，血包掉落的几率设置为 75%"
 var MEDKIT_DROP_CHANCE = 0.75;
 function dropReward(x, z, r) {
+  // 【2026-11-30·fix598·用户："敌人不再掉落金币了，只是碎片或者子弹"】
+  // 根因：killResident() 对所有 resident 都调用 dropReward()，入侵者也会掉金币/子弹/血包。
+  // 修复：入侵者在这里直接返回，死亡掉落统一由 cf595DropInvaderLoot() 只给碎片或万花筒子弹。
+  if (r && r.isInvader) return;
   // 残血（非满血）击杀敌人：75% 概率掉一个血包。
   // 注意这句必须放在**函数最前面** —— 原来它写在末尾，而"没枪的人"那条分支会提前 return，
   // 于是干掉纯近战的敌人（拳头/球棒）时残血也不掉血包，恰恰是残血时最需要补给的情况。
@@ -41113,7 +41129,8 @@ function syncViewModeButtons() {
   if (_f) _f.classList.toggle('active', !!PROGRESS.firstPerson);
   if (_t) _t.classList.toggle('active', !PROGRESS.firstPerson);
 }
-function setViewMode(first) {
+// silent=true：只切视角、不写顶部提示（入侵结算/清理时用，避免覆盖结算文案）。
+function setViewMode(first, silent) {
   const want = !!first;
   if (!!PROGRESS.firstPerson === want) return;
   PROGRESS.firstPerson = want;
@@ -41124,7 +41141,7 @@ function setViewMode(first) {
   camDistSmooth = 0;
   syncViewModeButtons();
   try { saveGame(); } catch (e) {}
-  try { setHint(want ? '第一人称：镜头已放到人物眼睛前方' : '第三人称：背后跟随视角'); } catch (e) {}
+  if (!silent) { try { setHint(want ? '第一人称：镜头已放到人物眼睛前方' : '第三人称：背后跟随视角'); } catch (e) {} }
 }
 {
   const _f = document.getElementById('viewFirstBtn'), _t = document.getElementById('viewThirdBtn');
