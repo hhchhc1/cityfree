@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix600-tighter-shotgun">
+<meta name="cf-build" content="20261130-fix601-magic-car-los">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -25667,7 +25667,12 @@ function inv588MagicHitScan(px, pz, dx, dz, range) {
     const t = ox * dx + oz * dz;
     if (t <= 0 || t >= bd) return;
     if (Math.abs(ox * dz - oz * dx) > width) return;
-    if (!hasLineOfSight(px, pz, o.x, o.z, null)) return;
+    // 【2026-11-30·fix601·用户："对车没有伤害啊还是"】
+    // 根因：hasLineOfSight 会把 nearCars 当障碍物；扫描目标本身就是车时，
+    // 射线在目标车身内被判定为"被车挡住" → 普通交通车/警车永远进不了命中列表。
+    // 异族坦克不在 _gridCar 里，之前 CDP 才碰巧能命中。这里把目标车自己传给 ignoreVeh。
+    const _ign = (k === 'car') ? o : null;
+    if (!hasLineOfSight(px, pz, o.x, o.z, _ign)) return;
     bd = t; best = { k: k, o: o, t: t, cy: cy };
   };
   for (const v of residents) {
