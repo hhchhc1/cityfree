@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261129-fix591-remove-helipad-fp-toast">
+<meta name="cf-build" content="20261130-fix592-keep-traffic-out-of-battlefield">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -27763,7 +27763,17 @@ function uturnClear(t, nx, nz) {
   return true;
 }
 // 刷车点是否空旷（避免新刷的车直接叠在别的车上掉耐久）
+// 【fix592·2026-11-30·用户："不要这种敌方的载具车"】
+// 根因：城市南北向车流的道路网一直伸到 z≈-370，民用 SUV/卡车沿路开进入侵战场阵地，
+// 玩家看到普通民用车在战场里横冲直撞，以为是"敌方载具车"。实际它是 city traffic。
+// 修复：车流生成和每帧更新都不允许进入 INV_FIELD（带缓冲），压到战场北缘就掉头回城。
+function cf592InBattlefield(x, z, pad) {
+  const p = (typeof pad === 'number') ? pad : 0;
+  return x > INV_FIELD.x0 - p && x < INV_FIELD.x1 + p &&
+         z > INV_FIELD.z0 - p && z < INV_FIELD.z1 + p;
+}
 function trafficSpawnFree(x, z, r) {
+  if (cf592InBattlefield(x, z, 8)) return false;   // 【fix592】战场内不放民用车流
   const near = (c) => !c.exploded && Math.hypot(c.x - x, c.z - z) < r + (c.radius || 1.5) + 1.2;
   for (const c of cars) if (near(c)) return false;
   for (const c of traffic) if (near(c)) return false;
@@ -27823,6 +27833,19 @@ function updateTraffic(t, dt) {
   // 无骑手的摩托车不行驶
   if (t.hasRider === false && t.maxSpeed === 0) { t.speed = 0; return; }
   const nowT = performance.now() / 1000;
+
+  // 【fix592】战场禁入：普通民用车流开到阵地北缘就掉头回城，绝不混进阻击战场。
+  // 直接搬到 INV_FIELD.z1 外 20m 并反转行驶方向，避免它在阵地里绕不出来或被误认成敌方载具。
+  if (cf592InBattlefield(t.x, t.z, 4)) {
+    t.uturn = null;
+    if (t.road === 'h') { t.x = (t.x < 0 ? INV_FIELD.x0 - 20 : INV_FIELD.x1 + 20); t.dir = (t.x < 0 ? 1 : -1); }
+    else { t.z = INV_FIELD.z1 + 20; t.dir = 1; }
+    t.speed = 0; t.blockT = 0; t.laneTgt = 0;
+    t.group.position.set(t.x, terrainHeight(t.x, t.z), t.z);
+    t.angle = t.group.rotation.y;
+    updateQueue(t, null);
+    return;
+  }
 
   // ===== 城市边缘掉头（先停稳 → 确认对向空隙 → 平滑并入，不再瞬移换道）=====
   if (t.road === 'v' || t.road === 'h') {
@@ -33099,6 +33122,14 @@ try { addOuterTraffic(isMobile ? 3 : 5); } catch (error) { console.error('[Outer
 // 【性能】LOD 预热：必须在主循环开始前，把场景里已有的车和人一次性把低模建好。
 // 放在 addOuterTraffic 之后 —— 外围环道车流是那时才刷出来的。
 try { warmUpLods(); } catch (error) { console.error('[LOD warmup error]', error); }
+// 【fix592】主循环启动前把碰巧生成在战场内的民用车流一次性弹回城外（随机出生点可能落在 z<-300）。
+for (const _t of traffic) {
+  if (_t.exploded || !cf592InBattlefield(_t.x, _t.z, 0)) continue;
+  _t.uturn = null; _t.speed = 0;
+  if (_t.road === 'h') { _t.x = (_t.x < 0 ? INV_FIELD.x0 - 20 : INV_FIELD.x1 + 20); _t.dir = (_t.x < 0 ? 1 : -1); }
+  else { _t.z = INV_FIELD.z1 + 20; _t.dir = 1; }
+  try { _t.group.position.set(_t.x, terrainHeight(_t.x, _t.z), _t.z); } catch (e) {}
+}
 // 【性能】自适应画质：手机端连续掉帧就自动降分辨率兜底，恢复到流畅后再慢慢升回来。
 // 安卓上的"卡死"往往是某个瞬间负载冲高（刚进新区域 / 爆炸 / 警察增援）之后连锁恶化，
 // 主动降一档分辨率能把最坏情况压住，比让玩家手动重开游戏强得多。
