@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix604-invader-medkit">
+<meta name="cf-build" content="20261130-fix605-magic-air-cover">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -25696,47 +25696,71 @@ window.__fxCar = function () { try { const c = cars.find(v => !v.exploded); if (
 //   · 敌方坦克/飞碟在 cars 里，永远不在命中列表 → 不掉耐久；
 //   · 战争结束后 INVADERS 已清空 → 打守卫/警察/路人完全没伤害。
 // 修复：抽出统一命中扫描 + 范围结算，覆盖 residents/cops/cars/traffic/policeCars。
-function inv588MagicHitScan(px, pz, dx, dz, range) {
+function inv588MagicDmgMul() {
+  // 【2026-11-30·fix605·用户："城市里见人秒杀，战场上隔一条战壕就杀不了人，走近也没那么厉害"】
+  // 城市路人 HP 40~70，外敌 130/200，同一套伤害在战场自然显得无力。
+  // 入侵期间给万花筒 1.8 倍对敌伤害，保持城市手感不变，战场也能打出压制力。
+  return invasionActive ? 1.8 : 1;
+}
+function inv588MagicHitScan(px, pz, dx, dz, range, muzzleY, slope) {
+  const my = (typeof muzzleY === 'number') ? muzzleY : 1.35;
+  const sl = (typeof slope === 'number') ? slope : 0;
   let best = null, bd = range;
-  const test = (o, k, width, cy) => {
+  const test = (o, k, width, cy, air) => {
     if (!o) return;
     const ox = o.x - px, oz = o.z - pz;
     const t = ox * dx + oz * dz;
     if (t <= 0 || t >= bd) return;
     if (Math.abs(ox * dz - oz * dx) > width) return;
-    // 【2026-11-30·fix601·用户："对车没有伤害啊还是"】
-    // 根因：hasLineOfSight 会把 nearCars 当障碍物；扫描目标本身就是车时，
-    // 射线在目标车身内被判定为"被车挡住" → 普通交通车/警车永远进不了命中列表。
-    // 异族坦克不在 _gridCar 里，之前 CDP 才碰巧能命中。这里把目标车自己传给 ignoreVeh。
-    const _ign = (k === 'car') ? o : null;
-    if (!hasLineOfSight(px, pz, o.x, o.z, _ign)) return;
+    const ry = my + sl * t;
+    if (air) {
+      // 空中目标：按真实高度做 3D 判定，直升机/飞碟不再因为“弹道只在 1.35m”而永远打不到。
+      if (Math.abs(ry - cy) > 3.8) return;
+      if (!hasLineOfSight3D(px, pz, my, o.x, o.z, cy)) return;
+    } else {
+      const gy = terrainHeight(o.x, o.z);
+      if (k === 'r' || k === 'c') {
+        if (ry < gy + 0.15 || ry > gy + 2.15) return;
+      } else if (k === 'car') {
+        const base = (o.group && o.group.position) ? o.group.position.y : gy;
+        if (ry < base - 0.2 || ry > base + 3.2) return;
+      }
+      // 【fix605】改用 3D 视线：瞄准高于战壕胸墙时，弹道能越过矮工事打中后面的人；
+      // 高墙/建筑仍然会挡住。这样战场不会再出现“隔一条战壕完全打不到”的无力感。
+      if (!hasLineOfSight3D(px, pz, my, o.x, o.z, cy)) return;
+    }
     bd = t; best = { k: k, o: o, t: t, cy: cy };
   };
   for (const v of residents) {
     if (!v.alive) continue;
     if (invasionActive && !v.isInvader) continue;   // 任务中友军不挡万花筒弹道
-    test(v, 'r', 0.95, terrainHeight(v.x, v.z) + 1.05);
+    test(v, 'r', 0.95, terrainHeight(v.x, v.z) + 1.05, false);
   }
   for (const c of cops) {
     if (!c.alive || invasionActive) continue;       // 任务中警察是友军，不挡弹
-    test(c, 'c', 0.95, terrainHeight(c.x, c.z) + 1.05);
+    test(c, 'c', 0.95, terrainHeight(c.x, c.z) + 1.05, false);
   }
   for (const v of cars) {
     if (!v || v.exploded) continue;
     const cy = (v.group && v.group.position) ? v.group.position.y + 1.2 : terrainHeight(v.x, v.z) + 1.2;
-    test(v, 'car', (v.radius || 1.6) + 0.5, cy);
+    // 飞碟/直升机：按空中目标扫描，弹道高度跟准星俯仰走。
+    test(v, 'car', (v.radius || 1.6) + (v.isHelicopter ? 2.0 : 0.5), cy, !!v.isHelicopter);
   }
   for (const v of traffic) {
     if (!v || v.exploded) continue;
-    test(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2);
+    test(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2, false);
   }
   for (const v of policeCars) {
     if (!v || v.exploded) continue;
-    test(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2);
+    test(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2, false);
+  }
+  // 军方直升机是独立对象，不在 cars 里；单独按 3D 空中目标扫描。
+  if (typeof milHeli !== 'undefined' && milHeli && !milHeli.exploded) {
+    test(milHeli, 'heli', 4.8, milHeli.y, true);
   }
   return best;
 }
-function inv588MagicBlast(tx, tz, R, dmg, rocket) {
+function inv588MagicBlast(tx, tz, R, dmg, rocket, ty) {
   const apply = (o, k, dist) => {
     if (!o) return;
     const fall = 1 - dist / (R * 1.6);
@@ -25765,6 +25789,11 @@ function inv588MagicBlast(tx, tz, R, dmg, rocket) {
   }
   for (const v of cars) {
     if (!v || v.exploded) continue;
+    // 空中目标还要过高度：火箭在地面炸开不该隔 20 米把飞碟震下来。
+    if (v.isHelicopter && typeof ty === 'number') {
+      const vy = (v.group && v.group.position) ? v.group.position.y : v.y;
+      if (Math.abs(vy - ty) > 8) continue;
+    }
     const dist = Math.hypot(v.x - tx, v.z - tz);
     if (dist <= R) apply(v, 'car', dist);
   }
@@ -25777,6 +25806,13 @@ function inv588MagicBlast(tx, tz, R, dmg, rocket) {
     if (!v || v.exploded) continue;
     const dist = Math.hypot(v.x - tx, v.z - tz);
     if (dist <= R) apply(v, 'car', dist);
+  }
+  // 军方直升机独立结算（飞碟在 cars 里，走上面的 damageCar）。
+  if (typeof milHeli !== 'undefined' && milHeli && !milHeli.exploded && typeof ty === 'number') {
+    const dh = Math.hypot(milHeli.x - tx, milHeli.z - tz);
+    if (dh <= R + 2 && Math.abs((milHeli.y || 0) - ty) < 8) {
+      try { damageMilHeli(Math.max(1, Math.round(dmg * 0.8))); } catch (e) {}
+    }
   }
 }
 // 【fix588】奇袭万花筒：一次按下同时喷多种弹道（步枪/霰弹/加特林/火箭），
@@ -25801,6 +25837,13 @@ function inv588MagicVolley(w) {
   const aim = aimDirection();
   const px = person.position.x, pz = person.position.z, my = (person.position.y || 0) + 1.35;
   const baseA = Math.atan2(aim.x, aim.z);
+  // 【2026-11-30·fix605·用户："万花筒不能打天上的东西，比如直升飞机就打不到"】
+  // 原来万花筒只用水平方向 aim.x/aim.z，弹道永远贴在 1.35m，空中目标根本进不了判定。
+  // 这里取准星射线的俯仰斜率，和普通枪械一样“准星抬多高，弹道就抬多高”。
+  raycaster.setFromCamera(mouseActive ? mouseNDC : aimCurNDC, camera);
+  const _mrd = raycaster.ray.direction;
+  const _mrh = Math.hypot(_mrd.x, _mrd.z) || 1e-4;
+  const magicSlope = _mrd.y / _mrh;
   const specs = [
     { k: 'rifle',   d: 20, s: -0.075, r: 170, rkt: false },
     { k: 'smg',     d: 13, s: -0.050, r: 140, rkt: false },
@@ -25828,11 +25871,14 @@ function inv588MagicVolley(w) {
     const dx = Math.sin(a), dz = Math.cos(a);
     let travel = sp.r * (0.82 + Math.random() * 0.18);
     // 【fix599】不再只扫 INVADERS：统一扫描人/警察/车/敌方坦克/飞碟。
-    const hit = inv588MagicHitScan(px, pz, dx, dz, travel);
+    // 【fix605】带上枪口高度和俯仰斜率，空中目标/越战壕射击都走 3D 弹道。
+    const hit = inv588MagicHitScan(px, pz, dx, dz, travel, my, magicSlope);
     const hd = hit ? hit.t : travel;
     const tx = hit ? hit.o.x : px + dx * travel;
     const tz = hit ? hit.o.z : pz + dz * travel;
-    const ty = hit ? hit.cy : terrainHeight(tx, tz) + 1.1;
+    let ty = hit ? hit.cy : my + magicSlope * travel;
+    const _endGround = terrainHeight(tx, tz) + 0.08;
+    if (ty < _endGround) ty = _endGround;
     spawnTracer(px + dx * 0.6, my, pz + dz * 0.6, tx, ty, tz, sp.k, sp.rkt ? 0.5 : 0.34);
     spawnBurst(px + dx * 1.0, pz + dz * 1.0, sp.rkt ? 0xff9944 : 0xffee88, sp.rkt ? 5 : 2, my);
     const flight = Math.max(0.04, Math.min(0.9, hd / 210));
@@ -25842,9 +25888,12 @@ function inv588MagicVolley(w) {
         if (sp.rkt) { try { spawnFireball(tx, ty + 0.5, tz, 0.9, 4.2, 0.4, 0xffaa44); } catch (e) {} }
         // 【fix600】霰弹命中后的溅射半径也从 3.2 收到 2.2，避免一颗弹丸刮到一大片。
         const R = sp.rkt ? 6.5 : (sp.k === 'shotgun' ? 2.2 : 3.2);
-        const dmg = sp.d * inv588AtkMul();
+        // 【fix605】入侵期间对敌伤害 ×1.8，解决城市路人 40~70 HP、外敌 130/200 HP
+        // 导致同一把武器在战场“力不从心”的问题；城市里仍是原伤害。
+        const dmg = sp.d * inv588AtkMul() * inv588MagicDmgMul();
         // 【fix599】真实范围伤害：人/警察/载具都走各自伤害入口；载具会显示耐久变化。
-        inv588MagicBlast(tx, tz, R, dmg, sp.rkt);
+        // 【fix605】把命中高度 ty 传下去，空中直升机/飞碟按 3D 距离结算。
+        inv588MagicBlast(tx, tz, R, dmg, sp.rkt, ty);
       } catch (e) {}
     });
   }
