@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix602-tankwreck-abort">
+<meta name="cf-build" content="20261130-fix603-fence-abort">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -711,6 +711,9 @@
        全 CSS 合成层动画——即便主线程被建场景的 JS 占满，动画依旧在转，直到世界建好再淡出（见文件末尾的引导脚本）。 -->
   <style id="__bootCss">
     #__bootLoader{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;color:#eaf2ff;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(120% 130% at 50% 18%,#1a2b47 0%,#0c1424 55%,#060a12 100%);transition:opacity .5s ease}
+    /* 【fix603】加载层只负责显示，不拦点击；否则刚进游戏的一小段时间内，
+       左上角任务条的“放弃”会被全屏加载层吃掉。 */
+    #__bootLoader{pointer-events:none}
     #__bootLoader .bl-title{font-size:40px;font-weight:800;letter-spacing:8px;background:linear-gradient(180deg,#ffffff,#8fd0ff);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 0 26px rgba(90,170,255,.35);animation:blPulse 2.4s ease-in-out infinite}
     #__bootLoader .bl-sub{margin-top:6px;font-size:12px;letter-spacing:6px;color:#7fa6d8}
     #__bootLoader .bl-bar{margin-top:26px;width:220px;height:6px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}
@@ -7384,10 +7387,14 @@ var AIRLINER = null;
     // 同一份碰撞盒同时供 collideBuildingsFast（人/车）与 hasLineOfSight / _segHitsBox2D（子弹）使用，
     // 这样"看得见的沙袋墙"就真的挡人、挡车、挡子弹，不再是纯装饰。
     let invColliders = 0;
-    const solid = (x, z, w, d, y0, h) => {
+    const solid = (x, z, w, d, y0, h, noBullet) => {
       if (typeof buildings === 'undefined') return;
-      buildings.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2,
-                       bottom: y0, top: y0 + h });
+      const _b = { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2,
+                   bottom: y0, top: y0 + h };
+      // 【2026-11-30·fix603·用户："这个铁丝网会阻挡子弹吗？不要让它阻挡子弹了"】
+      // noBullet=true 的工事只挡人/车，不参与 hasLineOfSight / buildingHit 的子弹判定。
+      if (noBullet) _b.noBullet = true;
+      buildings.push(_b);
       invColliders++;
     };
 
@@ -7680,7 +7687,8 @@ var AIRLINER = null;
       for (const hh of [0.45, 0.9, 1.3]) {
         putB(boxG(6.0, 0.035, 0.035), steel, cx, y + hh, wireZ);
       }
-      solid(cx, wireZ, 6, 0.4, y, 1.4);
+      // 铁丝网只挡人/车，不挡子弹：给 noBullet 标记，hasLineOfSight / buildingHit 会跳过。
+      solid(cx, wireZ, 6, 0.4, y, 1.4, true);
     }
     // 【fix576c】蛇腹形铁丝网：原来只有三道直线，远看像栏杆。真铁丝网是一圈一圈的，
     // 在每两根桩之间串 3 个铁圈，一眼就能认出是"过不去"的东西。
@@ -15768,7 +15776,8 @@ function renderQuestTracker() {
 }
 // 任务条的 innerHTML 只在内容变化时重建，
 // 所以按钮上不能挂 addEventListener（下一帧就被冲掉了），必须在容器上做事件委托。
-document.getElementById('questTracker').addEventListener('click', e => {
+const _questTrackerEl = document.getElementById('questTracker');
+function _questAbortFromEvent(e) {
   const b = e.target && e.target.closest ? e.target.closest('[data-abort]') : null;
   if (!b) return;
   e.preventDefault();
@@ -15779,7 +15788,16 @@ document.getElementById('questTracker').addEventListener('click', e => {
   // 第一次点只把按钮文字改成「确认放弃」、要再点第二次才真的放弃，
   // 手机上很容易以为没生效（按钮在任务条右端、文字变化也不明显）。改成一次点击直接放弃。
   if (q) abortQuest(id);
-});
+}
+_questTrackerEl.addEventListener('click', _questAbortFromEvent);
+// 【2026-11-30·fix603·用户："这个放弃还是点不了"】
+// 手机浏览器偶尔不合成 click（尤其按钮 DOM 刚更新/触摸被全局监听干扰时）。
+// pointerdown 在手指按下瞬间就触发，直接走同一个放弃逻辑；click 保留给键盘/鼠标兜底。
+_questTrackerEl.addEventListener('pointerdown', e => {
+  if (e.isPrimary === false) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  _questAbortFromEvent(e);
+}, { passive: false });
 
 // ---- 每帧更新 ----
 // ========== 固定载具自动归位 ==========
@@ -25881,6 +25899,7 @@ function shoot(w, count) {
   const buildingHit = (dx, dz, maxDist) => {
     let bestT = maxDist, bestB = null, bestY = 0;
     for (const b of buildings) {
+      if (b.noBullet) continue;   // 【fix603】铁丝网不挡子弹，只挡人/车
       const by0 = (typeof b.minY === 'number') ? b.minY : (b.bottom || 0);
       const by1 = (typeof b.top === 'number') ? b.top : by0 + 1;
       if (!(by1 > by0)) continue;
@@ -26688,6 +26707,7 @@ function hasLineOfSight3D(x1, z1, y1, x2, z2, y2) {
   const rayMinX = Math.min(x1, x2), rayMaxX = Math.max(x1, x2);
   const rayMinZ = Math.min(z1, z2), rayMaxZ = Math.max(z1, z2);
   const hitBox = (b) => {
+    if (b.noBullet) return false;   // 【fix603】铁丝网不挡弹道
     const by0 = (typeof b.minY === 'number') ? b.minY : (b.bottom || 0);
     const by1 = (typeof b.top === 'number') ? b.top : by0 + 1;
     if (!(by1 > by0)) return false;
@@ -26749,7 +26769,10 @@ function hasLineOfSight(x1, z1, x2, z2, ignoreVeh) {
     }
   }
   // 【fix545】建筑：精确求交，多薄的墙都挡得住（原来 0.5m 采样会漏薄墙）
-  for (const b of nearBlds) if (_segHitsBox2D(x1, z1, dx, dz, b)) return false;
+  for (const b of nearBlds) {
+    if (b.noBullet) continue;   // 【fix603】铁丝网不挡子弹（人物/车辆碰撞仍保留）
+    if (_segHitsBox2D(x1, z1, dx, dz, b)) return false;
+  }
   const steps = Math.max(1, Math.ceil(d / 0.5));   // 车/树/垃圾桶仍按 0.5m 采样
   for (let i = 1; i < steps; i++) {
     const x = x1 + dx * i / steps, z = z1 + dz * i / steps;
