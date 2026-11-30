@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix595-demonflag-magicmodel-loot">
+<meta name="cf-build" content="20261130-fix596-car-ground-snap">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -21708,6 +21708,27 @@ function vehicleFloorY(x, z, groundY) {
   }
   return best;
 }
+// 【fix596】车辆贴地统一入口：普通坡地立刻跟 terrainHeight，只有 x>900 的抬高地坪做 8m/s 平滑。
+// 返回 ground=当前地形/台基高度，floor=车辆实际脚下高度（含抬高地坪平滑）。
+function vehicleGroundFollowY(x, z, prevFloorY, dt) {
+  let ground = terrainHeight(x, z);
+  // 【fix499】中镇山祠堂台基：车按 terrainHeight 会埋进青砖月台，这里补台基高度。
+  if (typeof window.__zzTerraceY === 'function') {
+    const _terr = window.__zzTerraceY(x, z);
+    if (_terr > ground) ground = _terr;
+  }
+  const target = vehicleFloorY(x, z, ground);
+  if (target <= ground + 0.05) {
+    // 绝大多数情况（主城丘陵、黑帮山丘、战场土坡、桥面）都走这里：下坡一帧贴地，绝不留滞后高度。
+    return { ground: ground, floor: ground, raised: false };
+  }
+  const prev = (typeof prevFloorY === 'number' && isFinite(prevFloorY)) ? prevFloorY : ground;
+  let floor = (target > prev)
+    ? Math.min(target, prev + 8 * dt)
+    : Math.max(target, prev - 8 * dt);
+  if (floor < ground) floor = ground;
+  return { ground: ground, floor: floor, raised: true };
+}
 // NPC（居民/警察）碰撞：建筑 + 台阶平台 + 停放车辆 + 来往车流（含摩托），让它们也是实体
 function pushCircle(p, r1, o, r2) {
   const dx = p.x - o.x, dz = p.z - o.z, d2 = dx * dx + dz * dz, rr = r1 + r2;
@@ -31556,27 +31577,11 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     // 表现就是用户报的『摩托车/汽车看不见、像埋在地下、连行人和建筑都撞不到』（车沉地下、镜头盯着地面）。
     // 真正需要半沉的只有水面以下（海床 -9 / 河道 -2.6），而桥面(5.1)、岛面、山顶(150)、新城(≥0) 的
     // terrainHeight 一律高于 WATER_Y(-0.6)，用『地面低于水面』一判即可自动区分，旧的桥/岛豁免也不再需要。
-    let _carGround = terrainHeight(currentCar.x, currentCar.z);
-    // 【fix499】中镇山祠堂台基：fix444 把台基/月台/台阶高度(zzTerraceY，最高 +1.14m)只挂给了
-    // personGroundY 和 platformTopAt，车读的是 terrainHeight(只到山顶基准 150)→ 车开到祠堂
-    // 青砖广场/月台上就整台埋进石面（用户截图：山顶祠堂前车只剩一点车顶露出来）。
-    // 这里把台基高度补进来；zzTerraceY 在无台基处返回 -1，Math.max 不影响其它地形。
-    if (typeof window.__zzTerraceY === 'function') {
-      const _terr = window.__zzTerraceY(currentCar.x, currentCar.z);
-      if (_terr > _carGround) _carGround = _terr;
-    }
-    // 【fix501】荷芷署 / 霍州署：院内甬道、月台、殿内地坪只登记在 __FLOORS（给人物用），
-    // 车原来只读上面的 2.6m 台基 → 开进青石路面就整辆埋进砖里。这里补最高可达地坪，
-    // 并按每帧 8m/s 平滑抬升，避免刚压上甬道时车瞬间弹起 2.57m。
-    const _floorTarget = vehicleFloorY(currentCar.x, currentCar.z, _carGround);
-    const _floorPrev = (typeof currentCar._floorY === 'number' && isFinite(currentCar._floorY))
-      ? currentCar._floorY : _carGround;
-    let _floorNow = (_floorTarget > _floorPrev)
-      ? Math.min(_floorTarget, _floorPrev + 8 * dt)
-      : Math.max(_floorTarget, _floorPrev - 8 * dt);
-    if (_floorNow < _carGround) _floorNow = _carGround;   // 坡地/桥面仍以真实地形为准，绝不让车浮空或掉下去
-    currentCar._floorY = _floorNow;
-    _carGround = _floorNow;
+    // 【fix498/fix499/fix501/fix596】统一交给 vehicleGroundFollowY()：
+    // 真坡地（黑帮山丘/战场土坡/桥面）一帧贴地；只有 x>900 且踩到 __FLOORS 抬高地坪时才做 8m/s 平滑。
+    const _vf = vehicleGroundFollowY(currentCar.x, currentCar.z, currentCar._floorY, dt);
+    let _carGround = _vf.floor;
+    currentCar._floorY = _vf.floor;
     const _carInWater = _carGround < WATER_Y - 0.01;
     currentCar.group.position.y = _carGround + (currentCar.air || 0) + (_carInWater ? -1.5 : 0);
     // 撞到 NPC 车辆：对方减速（接触时持续慢下来）
