@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261202-fix612-lamp-fade">
+<meta name="cf-build" content="20261202-fix613-item-models">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -21347,6 +21347,93 @@ function makeClothesPreviewModel(key) {
   return man;
 }
 
+// 【fix613·2026-12-02·用户："道具的建模怎么回事"】
+// 根因：shopViewBuild 只有 weapons/ammo/cars/clothes 四个分支，items 从来不建模；
+// shopViewShow 在 m=null 时只插了 emoji，却没清 WebGL 画布，于是画布里还留着
+// 上一次选武器时的最后一帧 —— 截图里体力包显示成枪、修补载具卡显示成扳手就是这个残留。
+// 这里给每件道具做真正的 3D 模型（卡片/血包/能量饮料/强化包/卷轴/氮气引擎）。
+function makeItemPreviewModel(key) {
+  if (key === 'nitro') return makeNitroPreviewModel();
+  const g = new THREE.Group();
+  const mat = (hex, emis) => new THREE.MeshLambertMaterial({
+    color: hex, emissive: emis || 0x000000, emissiveIntensity: 0.35
+  });
+  const add = (geo, m, x, y, z, rx, ry, rz) => {
+    const o = new THREE.Mesh(geo, m);
+    if (x !== undefined) o.position.set(x, y, z);
+    if (rx || ry || rz) o.rotation.set(rx || 0, ry || 0, rz || 0);
+    g.add(o); return o;
+  };
+  const goldM = mat(0xf6c445, 0x6a4a00), whiteM = mat(0xf2f4f8);
+  const redM = mat(0xff4d4d), blueM = mat(0x49a2ff), greenM = mat(0x4dff9a), darkM = mat(0x20262e);
+  const card = col => {
+    add(new THREE.BoxGeometry(1.30, 0.86, 0.10), mat(col), 0, 0, 0);
+    add(new THREE.BoxGeometry(1.14, 0.70, 0.02), whiteM, 0, 0, 0.061);
+    add(new THREE.BoxGeometry(0.14, 0.14, 0.02), goldM, -0.52, 0.33, 0.075);
+    add(new THREE.BoxGeometry(0.34, 0.03, 0.02), goldM, 0.32, -0.31, 0.075);
+  };
+  const starShape = () => {
+    const s = new THREE.Shape();
+    for (let i = 0; i < 10; i++) {
+      const r = (i % 2) ? 0.15 : 0.32, a = -Math.PI / 2 + i * Math.PI / 5;
+      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      if (i) s.lineTo(x, y); else s.moveTo(x, y);
+    }
+    s.closePath();
+    return new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: false });
+  };
+  if (key === 'wantedcard') {
+    card(0x243452);
+    add(starShape(), goldM, 0.06, 0.03, 0.09);
+  } else if (key === 'vehiclecard') {
+    card(0x1f4a63);
+    add(new THREE.BoxGeometry(0.68, 0.24, 0.30), blueM, 0.02, -0.04, 0.14);
+    add(new THREE.BoxGeometry(0.36, 0.18, 0.28), whiteM, -0.04, 0.16, 0.14);
+    for (const wx of [-0.22, 0.26]) for (const wz of [0.03, 0.25]) {
+      add(new THREE.CylinderGeometry(0.085, 0.085, 0.05, 10), darkM, wx, -0.19, wz, Math.PI / 2);
+    }
+  } else if (key === 'repaircard') {
+    card(0x2b4a35);
+    add(new THREE.CylinderGeometry(0.055, 0.055, 0.58, 10), mat(0xb8c0c8), -0.06, -0.06, 0.14, 0, 0, -0.55);
+    add(new THREE.TorusGeometry(0.14, 0.05, 8, 16, Math.PI * 1.4), mat(0xd8dee6), 0.18, 0.22, 0.14, 0, 0, 0.6);
+    add(new THREE.BoxGeometry(0.10, 0.08, 0.05), mat(0xd8dee6), 0.26, 0.10, 0.14, 0, 0, -0.5);
+  } else if (key === 'medkit') {
+    add(new THREE.BoxGeometry(0.92, 0.68, 0.44), whiteM, 0, -0.04, 0);
+    add(new THREE.BoxGeometry(0.14, 0.44, 0.03), redM, 0, -0.04, 0.235);
+    add(new THREE.BoxGeometry(0.44, 0.14, 0.03), redM, 0, -0.04, 0.235);
+    add(new THREE.TorusGeometry(0.13, 0.035, 8, 16, Math.PI), darkM, 0, 0.33, 0);
+  } else if (key === 'stamkit') {
+    add(new THREE.CylinderGeometry(0.30, 0.30, 0.80, 16), mat(0x2f8fe0), 0, -0.05, 0);
+    add(new THREE.CylinderGeometry(0.31, 0.31, 0.08, 16), mat(0xb8c0c8), 0, 0.39, 0);
+    add(new THREE.BoxGeometry(0.10, 0.34, 0.03), goldM, 0.05, -0.05, 0.305, 0, 0, -0.5);
+    add(new THREE.BoxGeometry(0.10, 0.24, 0.03), goldM, 0.09, -0.20, 0.305, 0, 0, 0.5);
+  } else if (key === 'atkpack' || key === 'defpack') {
+    const atk = (key === 'atkpack');
+    add(new THREE.BoxGeometry(0.92, 0.66, 0.42), mat(atk ? 0xc9402f : 0x2f6fc9), 0, -0.04, 0);
+    add(new THREE.BoxGeometry(0.98, 0.10, 0.46), goldM, 0, 0.28, 0);
+    if (atk) {
+      add(starShape(), goldM, 0, -0.04, 0.23, 0, 0, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.07, 0.07, 0.46, 10), goldM, 0.34, -0.03, 0.26, Math.PI / 2);
+    } else {
+      add(new THREE.SphereGeometry(0.30, 14, 10), mat(0x9fd8ff), 0, -0.04, 0.24).scale.set(1, 1.15, 0.28);
+      add(new THREE.TorusGeometry(0.30, 0.035, 8, 20), whiteM, 0, -0.04, 0.25).scale.set(1, 1.15, 1);
+    }
+  } else if (key.indexOf('tp') === 0) {
+    const tint = (key === 'tpisland') ? greenM : (key === 'tpairport') ? blueM : goldM;
+    add(new THREE.BoxGeometry(0.86, 0.48, 0.03), mat(0xf3e7c8), 0, -0.02, 0.02);
+    for (const sx of [-0.46, 0.46]) {
+      add(new THREE.CylinderGeometry(0.10, 0.10, 0.64, 12), mat(0x8a5a32), sx, -0.02, 0, 0, 0, Math.PI / 2);
+      add(new THREE.CylinderGeometry(0.12, 0.12, 0.06, 12), tint, sx * 1.13, -0.02, 0, 0, 0, Math.PI / 2);
+    }
+    add(starShape(), tint, 0, -0.02, 0.06, 0, 0, 0);
+  } else {
+    card(0x3a4a5a);
+    add(new THREE.BoxGeometry(0.30, 0.30, 0.06), goldM, 0, 0.02, 0.12);
+  }
+  g.userData.fresh = true;
+  return g;
+}
+
 function shopViewBuild(cat, key) {
   let m = null;
   if (cat === 'weapons') {
@@ -21358,6 +21445,8 @@ function shopViewBuild(cat, key) {
     if (v) { m = makeShopVehicle(shopVehicleKind(key), v.color); if (m) m.userData.fresh = true; }
   } else if (cat === 'clothes') {
     m = (key === 'nitro') ? makeNitroPreviewModel() : makeClothesPreviewModel(key);
+  } else if (cat === 'items') {
+    m = makeItemPreviewModel(key);   // 【fix613】道具栏专属 3D 模型
   }
   return m;
 }
@@ -21409,6 +21498,10 @@ function shopViewShow(cat, key) {
   try { m = shopViewBuild(cat, key); } catch (e) { console.error('[Shop view]', e); m = null; }
   const fb = box.querySelector(".shop-view-fallback");
   if (!m) {
+    // 【fix613】没有模型时必须清掉 WebGL 画布：否则这里只插 emoji，
+    // 画布里还残着上一件武器的最后一帧（用户看到"体力包是枪"的直接原因）。
+    shopViewStop();
+    if (shopView.r) { try { shopView.r.clear(); } catch (e) {} }
     if (!fb && box) box.insertAdjacentHTML('beforeend', '<div class="shop-view-fallback"></div>');
     const f2 = box.querySelector(".shop-view-fallback");
     if (f2) f2.textContent = (SHOP_CATS.find(c => c.key === cat)?.items.find(i => i.key === key)?.icon) || '?';
