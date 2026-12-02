@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261202-fix613-item-models">
+<meta name="cf-build" content="20261202-fix614-magic-fan-cop-drop">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -17113,6 +17113,48 @@ function snapToRoadLane(x, z) {
   }
   return [bx, bz];
 }
+// 【2026-12-02·fix614·用户："警车在新城市怎么下车之后没有城管？"】
+// 根因①：spawnPoliceCar / syncForces / relocateFar* 原来都把候选点按 HALF-6 夹回主城，
+// 玩家在荷芷市(x>900)时，城管和警车都刷不到身边，只有早先跟过来的车还在画面里。
+// 这里统一取刷新/调度点：新城不套主城车道网格，也不套主城 ±500 边界；主城逻辑完全不变。
+function copSpawnSpot(x, z, px, pz) {
+  if (px > 900) {
+    const p = { x: x, z: z };
+    clampCity(p);
+    return [p.x, p.z];
+  }
+  let tx = x, tz = z;
+  [tx, tz] = snapToRoadLane(tx, tz);
+  if (Math.hypot(tx, tz) > CITY + 30) { const o = snapToOuterLane(tx, tz); tx = o[0]; tz = o[1]; }
+  const lim = HALF - 6;
+  tx = Math.max(-lim, Math.min(lim, tx)); tz = Math.max(-lim, Math.min(lim, tz));
+  return [tx, tz];
+}
+// 根因②：五星编制 16 徒步 + 4 驻点正好占满 cops.length=20，警车下车生成那里
+// `if (cops.length < 20)` 一票否决——玩家只看到车停下、灯还闪，却一个城管都不出来。
+// 优先把离玩家/警车很远、没有交战的普通城管回收掉腾位置；实在腾不出也允许临时 24 人，
+// 至少保证"警车停下 → 城管下车"这件事在新城一定能看见。
+function makeCopRoomForCar(pc, need) {
+  if (cops.length + need <= 20) return true;
+  const px = playerWorldX(), pz = playerWorldZ();
+  const far = [];
+  for (let i = 0; i < cops.length; i++) {
+    const c = cops[i];
+    if (!c || c.postX !== undefined || c.aggro || c.isInvPolice) continue;
+    const dp = Math.hypot(c.x - px, c.z - pz);
+    const dc = Math.hypot(c.x - pc.x, c.z - pc.z);
+    if (dp < 140 && dc < 140) continue;
+    far.push({ c: c, d: Math.max(dp, dc) });
+  }
+  far.sort((a, b) => b.d - a.d);
+  while (cops.length + need > 20 && far.length) {
+    const c = far.shift().c;
+    const idx = cops.indexOf(c);
+    if (idx >= 0) cops.splice(idx, 1);
+    try { if (c.group && c.group.parent) c.group.parent.remove(c.group); } catch (e) {}
+  }
+  return cops.length + need <= 24;
+}
 function nearestRoadLine(v) {
   let r = roads[0];
   for (const q of roads) if (Math.abs(q - v) < Math.abs(r - v)) r = q;
@@ -17219,14 +17261,8 @@ function spawnPoliceCar(crew) {
     // 5 星时刷得更近（45~70m）：配合 COP_MAX_SPEED（5 星 22 / 其余 15）就是"立马贴上来"
     const dist = (wanted >= 5) ? (45 + Math.random() * 25) : (62 + Math.random() * 26);
     let tx = px + Math.cos(a) * dist, tz = pz + Math.sin(a) * dist;
-    [tx, tz] = snapToRoadLane(tx, tz);   // 吸附到最近车道，避免直接刷进建筑里卡住
-    // 已经刷到城市网格之外（外围丘陵/海岸）时，改吸外围弯道，否则直线吸附会把警车塞进半山腰
-    if (Math.hypot(tx, tz) > CITY + 30) {
-      const o = snapToOuterLane(tx, tz);
-      tx = o[0]; tz = o[1];
-    }
-    const lim = HALF - 6;
-    tx = Math.max(-lim, Math.min(lim, tx)); tz = Math.max(-lim, Math.min(lim, tz));
+    // 【fix614】新城玩家不再被主城车道/边界夹回 x≈494，否则警车永远刷不到荷芷市。
+    [tx, tz] = copSpawnSpot(tx, tz, px, pz);
     // 与已有警车保持距离的评分
     let nearest = 1e9;
     for (const o of policeCars) nearest = Math.min(nearest, Math.hypot(o.x - tx, o.z - tz));
@@ -18706,9 +18742,8 @@ function syncForces() {
       const a = (i / 8) * Math.PI * 2 + Math.random() * 0.8;
       const dist = 45 + Math.random() * 70;
       let tx = copx + Math.cos(a) * dist, tz = copz + Math.sin(a) * dist;
-      [tx, tz] = snapToRoadLane(tx, tz);
-      const lim = HALF - 6;
-      tx = Math.max(-lim, Math.min(lim, tx)); tz = Math.max(-lim, Math.min(lim, tz));
+      // 【fix614】新城徒步城管同样不能夹回主城，否则玩家在荷芷市五颗星也看不到城管。
+      [tx, tz] = copSpawnSpot(tx, tz, copx, copz);
       const d2 = Math.hypot(tx - copx, tz - copz);
       // 吸附到车道后可能被拉远（尤其在城边会吸到外围环道上），超过 170m 的重罚，
       // 但真的一圈都找不到近点时还得用它兜底，不能让 bestScore 一直挂空。
@@ -18791,10 +18826,8 @@ function relocateFarPoliceCars() {
     const a = Math.random() * Math.PI * 2;
     const dist = CAR_RESPOND_MIN + Math.random() * (CAR_RESPOND_MAX - CAR_RESPOND_MIN);
     let tx = px + Math.cos(a) * dist, tz = pz + Math.sin(a) * dist;
-    [tx, tz] = snapToRoadLane(tx, tz);
-    if (Math.hypot(tx, tz) > CITY + 30) { const o = snapToOuterLane(tx, tz); tx = o[0]; tz = o[1]; }
-    const lim = HALF - 6;
-    tx = Math.max(-lim, Math.min(lim, tx)); tz = Math.max(-lim, Math.min(lim, tz));
+    // 【fix614】掉队调度也要跟着玩家进新城，不能因为主城 HALF 夹取而永远"调不过来"。
+    [tx, tz] = copSpawnSpot(tx, tz, px, pz);
     if (Math.hypot(tx - px, tz - pz) > 170) continue;    // 吸到外围环道上的点不要，宁可这个不搬
     pc.x = tx; pc.z = tz; pc.speed = 0;
     pc.group.position.set(tx, terrainHeight(tx, tz), tz);
@@ -18822,9 +18855,8 @@ function relocateFarCopsToPlayer() {
     const a = Math.random() * Math.PI * 2;
     const dist = COP_RESPOND_MIN + Math.random() * (COP_RESPOND_MAX - COP_RESPOND_MIN);
     let tx = px + Math.cos(a) * dist, tz = pz + Math.sin(a) * dist;
-    [tx, tz] = snapToRoadLane(tx, tz);
-    const lim = HALF - 6;
-    tx = Math.max(-lim, Math.min(lim, tx)); tz = Math.max(-lim, Math.min(lim, tz));
+    // 【fix614】徒步城管远调同样复用新城感知，避免五颗星时人都堆在主城边界。
+    [tx, tz] = copSpawnSpot(tx, tz, px, pz);
     if (Math.hypot(tx - px, tz - pz) > 165) continue;    // 吸到外围环道上的点不要，宁可这个不搬
     c.x = tx; c.z = tz;
     c.group.position.set(tx, terrainHeight(tx, tz), tz);
@@ -26075,18 +26107,22 @@ function inv588MagicVolley(w) {
   // 【2026-12-02·fix606·用户："冲锋枪和步枪的子弹加多一点，其他不用变"】
   // 步枪 2→4 条、冲锋枪 1→3 条；单发伤害各降一点（20→16、13→10）控制总输出，
   // 加特林 / 火箭弹完全保持原样。
+  // 【2026-12-02·fix614·用户："万花筒弹道稍微扁了，稍微立一点，但整体还是稍微扁一点"】
+  // 根因：原来只有 s（水平偏航）一路散布，所有弹道都在同一个竖直平面里，截图上就是一把
+  // 摊平的纸扇。这里给每条弹道补一个 v（俯仰）散布，纵向幅度只有横向的约 1/3，
+  // 扇面有一点厚度、更"立"，但整体仍然保持扁平散射，不打乱命中判定。
   const specs = [
-    { k: 'rifle',   d: 16, s: -0.090, r: 170, rkt: false },
-    { k: 'smg',     d: 10, s: -0.062, r: 140, rkt: false },
-    { k: 'minigun', d: 11, s: -0.025, r: 150, rkt: false },
-    { k: 'rifle',   d: 16, s: -0.035, r: 178, rkt: false },
-    { k: 'smg',     d: 10, s:  0.000, r: 145, rkt: false },
-    { k: 'rifle',   d: 16, s:  0.030, r: 178, rkt: false },
-    { k: 'shotgun', d: 20, s:  0.055, r: 95,  rkt: false },
-    { k: 'minigun', d: 11, s:  0.080, r: 150, rkt: false },
-    { k: 'smg',     d: 10, s:  0.105, r: 140, rkt: false },
-    { k: 'rifle',   d: 16, s:  0.130, r: 170, rkt: false },
-    { k: 'rocket',  d: 48, s:  0.075, r: 185, rkt: true  }
+    { k: 'rifle',   d: 16, s: -0.090, v: -0.030, r: 170, rkt: false },
+    { k: 'smg',     d: 10, s: -0.062, v: -0.022, r: 140, rkt: false },
+    { k: 'minigun', d: 11, s: -0.025, v: -0.012, r: 150, rkt: false },
+    { k: 'rifle',   d: 16, s: -0.035, v:  0.000, r: 178, rkt: false },
+    { k: 'smg',     d: 10, s:  0.000, v:  0.006, r: 145, rkt: false },
+    { k: 'rifle',   d: 16, s:  0.030, v:  0.014, r: 178, rkt: false },
+    { k: 'shotgun', d: 20, s:  0.055, v:  0.022, r: 95,  rkt: false },
+    { k: 'minigun', d: 11, s:  0.080, v:  0.030, r: 150, rkt: false },
+    { k: 'smg',     d: 10, s:  0.105, v:  0.038, r: 140, rkt: false },
+    { k: 'rifle',   d: 16, s:  0.130, v:  0.046, r: 170, rkt: false },
+    { k: 'rocket',  d: 48, s:  0.075, v:  0.018, r: 185, rkt: true  }
   ];
   // 【fix593·2026-11-30·用户："奇袭万花筒有散弹枪的子弹么，没有的话加上"】
   // 原来 specs 里那条 shotgun 只是单发弹道（和步枪没区别）。现在展开成扇形霰弹。
@@ -26096,7 +26132,8 @@ function inv588MagicVolley(w) {
   for (const sp of specs) {
     if (sp.k !== 'shotgun') { volley.push(sp); continue; }
     for (let i = 0; i < 3; i++) {
-      volley.push({ k: 'shotgun', d: 20, s: sp.s + (i - 1) * 0.042, r: 60, rkt: false });
+      // 【fix614】三颗霰弹再各自±0.010 的微小俯仰，让近处弹幕不是完全共面
+      volley.push({ k: 'shotgun', d: 20, s: sp.s + (i - 1) * 0.042, v: sp.v + (i - 1) * 0.010, r: 60, rkt: false });
     }
   }
   // 【2026-12-02·fix610·用户："第一人称的万花筒太闪太多，把视野全挡住了"】
@@ -26119,7 +26156,13 @@ function inv588MagicVolley(w) {
     let ty = hit ? hit.cy : my + magicSlope * travel;
     const _endGround = terrainHeight(tx, tz) + 0.08;
     if (ty < _endGround) ty = _endGround;
-    spawnTracer(px + dx * 0.6, my, pz + dz * 0.6, tx, ty, tz, sp.k === 'shotgun' ? 'pistol' : sp.k, sp.rkt ? 0.5 : 0.34);
+    // 【fix614】俯仰散布只作用于曳光弹的视觉：真实命中点/伤害仍走原 magicSlope，
+    // 免得给扇面加厚反而把原本修好的打车打人判定打歪。
+    const _vOff = sp.v || 0;
+    const _visY0 = my + _vOff * 0.6;
+    let _visTy = hit ? (ty + _vOff * Math.min(hd, 60)) : (my + (magicSlope + _vOff) * travel);
+    if (_visTy < _endGround) _visTy = _endGround;
+    spawnTracer(px + dx * 0.6, _visY0, pz + dz * 0.6, tx, _visTy, tz, sp.k === 'shotgun' ? 'pistol' : sp.k, sp.rkt ? 0.5 : 0.34);
     // 第一人称枪口贴脸：不再生成枪口火花
     if (!_fpMagic) spawnBurst(px + dx * 1.0, pz + dz * 1.0, sp.rkt ? 0xff9944 : 0xffee88, sp.rkt ? 5 : 2, my);
     const flight = Math.max(0.04, Math.min(0.9, hd / 210));
@@ -28303,7 +28346,10 @@ function updatePoliceCar(pc, dt) {
     move();
     if (pc.dispatchT <= 0) {
       pc.dispatchT = 0;
-      if (cops.length < 20) {
+      // 【fix614】五星 16 徒步 + 4 驻点刚好把 20 人上限占满，原来这里直接整段跳过，
+      // 新城警车停下后没有任何城管下车。先回收远处闲人腾位，再放人。
+      const crewN = Math.max(1, Math.min(2, pc.crew || 2));
+      if (makeCopRoomForCar(pc, crewN)) {
         const fx = Math.sin(pc.angle), fz = Math.cos(pc.angle);
         const sx = -fz, sz = fx;   // 车侧向
         // 下车位置要避开玩家的车：警车是贴着玩家停下的，固定按 ±1.9 下车
@@ -28327,7 +28373,6 @@ function updatePoliceCar(pc, dt) {
         const a1 = clear(1), a2 = clear(-1);
         const spots = a1.dist >= a2.dist ? [a1, a2] : [a2, a1];
         // 这辆车下来几个人：2 人车两侧各下一个，1 人车只下离玩家较远的那一侧
-        const crewN = Math.max(1, Math.min(2, pc.crew || 2));
         for (let ci2 = 0; ci2 < crewN; ci2++) {
           const sp = spots[ci2];
           const g = makeCopFigure();
