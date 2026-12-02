@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261202-fix606-magic-ground-hit">
+<meta name="cf-build" content="20261202-fix607-rightmouse-fire">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -18959,7 +18959,16 @@ addEventListener('pointerdown', e => {
   atkHeld = true; atkPointerType = 'mouse'; atkPointerId = e.pointerId;
   attack();
 });
-addEventListener('pointerup', e => { if (e.pointerType === 'mouse') releaseAtkPointer('mouse', e.pointerId); });
+// 【2026-12-02·fix607·用户："按住左键开火，按一下右键调视角，左键的开火就断了"】
+// 根因：鼠标左/右/中键在 Pointer Events 里共用同一个 pointerId（通常都是 1）。
+// 原来 pointerup 只判 pointerType==='mouse' 就 releaseAtkPointer，于是右键抬起
+// 也会命中左键记下的 atkPointerId → atkHeld 被清空，全自动武器当场哑火。
+// 现在只认「左键抬起」才停火，右键/中键随便按都不影响持续开火。
+addEventListener('pointerup', e => {
+  if (e.pointerType !== 'mouse') return;
+  if (e.button !== 0) return;
+  releaseAtkPointer('mouse', e.pointerId);
+});
 addEventListener('pointercancel', e => { if (e.pointerType === 'mouse') releaseAtkPointer('mouse', e.pointerId); });
 
 const joyEl = document.getElementById('joy'), thumbEl = document.getElementById('thumb');
@@ -19430,7 +19439,8 @@ function atkTouchRelease(e) {
 atkEl.addEventListener('touchend', atkTouchRelease);
 atkEl.addEventListener('touchcancel', atkTouchRelease);
 atkEl.addEventListener('mousedown', () => { atkHeld = true; atkPointerType = 'mouse'; atkPointerId = null; attack(); });
-addEventListener('mouseup', () => { releaseAtkPointer('mouse', null); atkDragId = null; });
+// 【fix607】同上：只认左键抬起，右键松手不能把攻击键的持续开火一起清掉。
+addEventListener('mouseup', e => { if (e.button !== 0) return; releaseAtkPointer('mouse', null); atkDragId = null; });
 // 鼠标在按钮上按住拖动也能调（电脑端顺手）
 atkEl.addEventListener('mousemove', e => {
   if (!atkHeld || isMobile) return;
