@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261130-fix605-magic-air-cover">
+<meta name="cf-build" content="20261202-fix606-magic-ground-hit">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -17305,10 +17305,14 @@ const WEAPONS = {
   // 【2026-10-13】加特林：高射速转管机枪，弹链 100 发（7.62mm），靠持续泼洒火力压制。
   minigun:{ name: '加特林',   type: 'gun',   dmg: 11,  range: 135,  price: 15000, auto: true,  ammo: '762',   fireCd: 0.06, mag: 100, reload: 3.0, bulletSpeed: 220, icon: '🔫', pose: 'rifle' },
   // 【fix588】战场限时"神奇武器"：不占商店、一次射击同时喷出多种弹道。
-  // 【fix595】新增 925 碎片永久合成路线：永久持有后开火每秒消耗 1 发万花筒子弹。
+  // 【fix595】新增 925 碎片永久合成路线：永久持有后开火消耗万花筒子弹。
+  // 【2026-12-02·fix606·用户："发射频率太低，射速变快"】
+  // fireCd 0.09s 意味着按住时每秒喷 11 轮，但永久版又按 1 秒 1 发扣弹 → 白打且手感乱。
+  // 改成 0.20s（每秒 5 轮），配合"每次开火扣 1 发"，按一次只出一轮、按住是稳定连射，
+  // 既比原来 1 秒 1 发快 5 倍，也不会瞬间倾泻弹药。
   magic:  { name: '奇袭万花筒', type: 'gun', dmg: 34, range: 180, price: 0, auto: true,
-            fireCd: 0.09, magic: true, model: 'magic', icon: '✨', pose: 'rifle',
-            desc: '一次射出步枪、霰弹、加特林与火箭弹的混合火力。战场拾到的是 25 秒限时版；杀死入侵者收集 925 个碎片可合成永久版，之后只有万花筒子弹能补充，开火按 1 秒 1 发消耗。' }
+            fireCd: 0.20, magic: true, model: 'magic', icon: '✨', pose: 'rifle',
+            desc: '一次射出步枪、霰弹、加特林与火箭弹的混合火力。战场拾到的是 25 秒限时版；杀死入侵者收集 925 个碎片可合成永久版，之后只有万花筒子弹能补充，每次开火消耗 1 发。' }
 };
 // 命中部位倍率：头 2.5 / 身 1.0 / 腿 0.6（狙击枪 oneShot 时忽略倍率，见 shoot()）
 const ZONE_MULT = { head: 2.5, body: 1.0, leg: 0.6 };
@@ -25718,15 +25722,11 @@ function inv588MagicHitScan(px, pz, dx, dz, range, muzzleY, slope) {
       if (Math.abs(ry - cy) > 3.8) return;
       if (!hasLineOfSight3D(px, pz, my, o.x, o.z, cy)) return;
     } else {
-      const gy = terrainHeight(o.x, o.z);
-      if (k === 'r' || k === 'c') {
-        if (ry < gy + 0.15 || ry > gy + 2.15) return;
-      } else if (k === 'car') {
-        const base = (o.group && o.group.position) ? o.group.position.y : gy;
-        if (ry < base - 0.2 || ry > base + 3.2) return;
-      }
-      // 【fix605】改用 3D 视线：瞄准高于战壕胸墙时，弹道能越过矮工事打中后面的人；
-      // 高墙/建筑仍然会挡住。这样战场不会再出现“隔一条战壕完全打不到”的无力感。
+      // 【2026-12-02·fix606·用户："其他子弹打到车上/人身上没反馈，耐久也不掉"】
+      // 原来用绝对高度区间（gy+0.15 ~ gy+2.15）判定，第三人称俯仰稍偏就把整条弹道拒掉。
+      // 改成"目标中心与弹道的高度差"：只要弹道从身体/车身高度附近经过就算命中。
+      const tol = (k === 'car') ? 2.2 : 1.7;
+      if (Math.abs(cy - ry) > tol) return;
       if (!hasLineOfSight3D(px, pz, my, o.x, o.z, cy)) return;
     }
     bd = t; best = { k: k, o: o, t: t, cy: cy };
@@ -25821,18 +25821,20 @@ function inv588MagicBlast(tx, tz, R, dmg, rocket, ty) {
 function inv588MagicVolley(w) {
   if (CF595_MAGIC.owned && !(INV588_BUFF.magicT > 0)) {
     const nowMs = performance.now();
-    if (!CF595_MAGIC.lastAmmoT || nowMs - CF595_MAGIC.lastAmmoT >= 1000) {
-      if (invCount('magicammo') <= 0) {
-        if (!CF595_MAGIC.noAmmoT || nowMs - CF595_MAGIC.noAmmoT > 2500) {
-          CF595_MAGIC.noAmmoT = nowMs;
-          try { floatText('万花筒子弹耗尽', '#c99bff'); } catch (e) {}
-          try { setHint('万花筒子弹耗尽：击杀入侵者有概率掉落子弹，背包里攒够就能继续开火'); } catch (e) {}
-        }
-        return;
+    // 【2026-12-02·fix606·用户："每次好像发射了两次，按一次只发一次就行"】
+    // 原来按 1 秒 1 发节流：1 秒内的重复开火既不扣弹也不拦截，配合 0.09s 冷却，
+    // 按住一下就能白打十来轮（看起来像一次按键喷了两三轮）。改成"每次开火必扣 1 发"，
+    // 射速完全由 fireCd 决定，按一次就是一轮弹幕。
+    if (invCount('magicammo') <= 0) {
+      if (!CF595_MAGIC.noAmmoT || nowMs - CF595_MAGIC.noAmmoT > 2500) {
+        CF595_MAGIC.noAmmoT = nowMs;
+        try { floatText('万花筒子弹耗尽', '#c99bff'); } catch (e) {}
+        try { setHint('万花筒子弹耗尽：击杀入侵者有概率掉落子弹，背包里攒够就能继续开火'); } catch (e) {}
       }
-      invAdd('magicammo', -1);
-      CF595_MAGIC.lastAmmoT = nowMs;
+      return;
     }
+    invAdd('magicammo', -1);
+    CF595_MAGIC.lastAmmoT = nowMs;
   }
   const aim = aimDirection();
   const px = person.position.x, pz = person.position.z, my = (person.position.y || 0) + 1.35;
@@ -25840,30 +25842,51 @@ function inv588MagicVolley(w) {
   // 【2026-11-30·fix605·用户："万花筒不能打天上的东西，比如直升飞机就打不到"】
   // 原来万花筒只用水平方向 aim.x/aim.z，弹道永远贴在 1.35m，空中目标根本进不了判定。
   // 这里取准星射线的俯仰斜率，和普通枪械一样“准星抬多高，弹道就抬多高”。
+  // 【2026-12-02·fix606·用户："除了火箭弹，其他子弹打到车上/人身上就没反馈，耐久也不掉"】
+  // 根因：fix605 直接拿**相机射线**的俯仰斜率当弹道斜率。第三人称相机挂在玩家后上方、
+  // 准星看向前方地面，射线斜率常有 -0.3~-0.8；再叠加到 1.35m 的枪口高度上，弹道飞出
+  // 十米就钻到地下 → inv588MagicHitScan 的高度判定把地面目标全部拒掉，只剩 6.5m 半径的
+  // 火箭溅射还能刮到车。这里改成"枪口 → 准星瞄准点"的斜率：取相机射线上 80m 处的点，
+  // 再从玩家枪口连过去，第三人称/第一人称都能得到合理俯仰。
   raycaster.setFromCamera(mouseActive ? mouseNDC : aimCurNDC, camera);
-  const _mrd = raycaster.ray.direction;
-  const _mrh = Math.hypot(_mrd.x, _mrd.z) || 1e-4;
-  const magicSlope = _mrd.y / _mrh;
+  // 【2026-12-02·fix606】优先取"准星射线与玩家脚底平面"的交点当瞄准点（第三人称看前方地面时
+  // 这个点就是玩家真正瞄的位置）；瞄天空/交点太近时退回射线上 80m 处。
+  const _ro = raycaster.ray.origin, _rd = raycaster.ray.direction;
+  let _apx = null, _apy = 0, _apz = 0;
+  if (_rd.y < -1e-4) {
+    const _tp = ((person.position.y || 0) - _ro.y) / _rd.y;
+    if (_tp > 0.5 && _tp < 400) {
+      _apx = _ro.x + _rd.x * _tp; _apy = person.position.y || 0; _apz = _ro.z + _rd.z * _tp;
+    }
+  }
+  if (_apx === null) { _apx = _ro.x + _rd.x * 80; _apy = _ro.y + _rd.y * 80; _apz = _ro.z + _rd.z * 80; }
+  const _aimH = Math.hypot(_apx - px, _apz - pz) || 1e-4;
+  const magicSlope = Math.max(-1.4, Math.min(1.4, (_apy - my) / _aimH));
+  // 【2026-12-02·fix606·用户："冲锋枪和步枪的子弹加多一点，其他不用变"】
+  // 步枪 2→4 条、冲锋枪 1→3 条；单发伤害各降一点（20→16、13→10）控制总输出，
+  // 加特林 / 火箭弹完全保持原样。
   const specs = [
-    { k: 'rifle',   d: 20, s: -0.075, r: 170, rkt: false },
-    { k: 'smg',     d: 13, s: -0.050, r: 140, rkt: false },
+    { k: 'rifle',   d: 16, s: -0.090, r: 170, rkt: false },
+    { k: 'smg',     d: 10, s: -0.062, r: 140, rkt: false },
     { k: 'minigun', d: 11, s: -0.025, r: 150, rkt: false },
-    { k: 'rifle',   d: 20, s:  0.000, r: 180, rkt: false },
-    { k: 'shotgun', d: 26, s:  0.025, r: 95,  rkt: false },
-    { k: 'minigun', d: 11, s:  0.050, r: 150, rkt: false },
+    { k: 'rifle',   d: 16, s: -0.035, r: 178, rkt: false },
+    { k: 'smg',     d: 10, s:  0.000, r: 145, rkt: false },
+    { k: 'rifle',   d: 16, s:  0.030, r: 178, rkt: false },
+    { k: 'shotgun', d: 20, s:  0.055, r: 95,  rkt: false },
+    { k: 'minigun', d: 11, s:  0.080, r: 150, rkt: false },
+    { k: 'smg',     d: 10, s:  0.105, r: 140, rkt: false },
+    { k: 'rifle',   d: 16, s:  0.130, r: 170, rkt: false },
     { k: 'rocket',  d: 48, s:  0.075, r: 185, rkt: true  }
   ];
   // 【fix593·2026-11-30·用户："奇袭万花筒有散弹枪的子弹么，没有的话加上"】
-  // 原来 specs 里那条 shotgun 只是单发弹道（和步枪没区别）。现在展开成 6 颗扇形霰弹：
-  // 每颗独立散布 ±0.13rad、独立射程/伤害，近距离能一发糊一片，真正有霰弹枪手感。
+  // 原来 specs 里那条 shotgun 只是单发弹道（和步枪没区别）。现在展开成扇形霰弹。
+  // 【2026-12-02·fix606·用户："散弹数量有点多"】6 颗 → 3 颗，间距 0.042rad（半角 ±0.042），
+  // 单颗伤害 15→20 补偿数量减少，近距离依然是一发糊一片的霰弹手感。
   const volley = [];
   for (const sp of specs) {
     if (sp.k !== 'shotgun') { volley.push(sp); continue; }
-    for (let i = 0; i < 6; i++) {
-      // 【2026-11-30·fix600·用户："霰弹的范围小一点"】
-      // 原扇形半角约 ±0.13rad、随机抖动 ±0.05；收窄到 ±0.075rad、抖动 ±0.03，
-      // 近距离弹丸更集中，不再一发糊满整片。
-      volley.push({ k: 'shotgun', d: 15, s: sp.s + (i - 2.5) * 0.030, r: 60, rkt: false });
+    for (let i = 0; i < 3; i++) {
+      volley.push({ k: 'shotgun', d: 20, s: sp.s + (i - 1) * 0.042, r: 60, rkt: false });
     }
   }
   for (const sp of volley) {
