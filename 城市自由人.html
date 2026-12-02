@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261202-fix614-magic-fan-cop-drop">
+<meta name="cf-build" content="20261202-fix615-shop-hud-clear">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -273,7 +273,12 @@
   #devPanel .dv-cancel { background: #3a3350; color: #cfc7e0; }
   #devPanel .dv-exit { background: linear-gradient(180deg,#ff6b6b,#b52b2b); color: #fff; }
   #shopBtn {
-    position: fixed; top: 12px; right: 12px; width: 64px; height: 40px; border-radius: 20px;
+    /* 【2026-12-02·fix615·用户："把商店的图标往左移一点，不要挡住血条"】
+       根因：#vitals 血条面板固定在 right:12 / width:168，商店按钮也固定在 right:12 / width:64，
+       两个右边缘完全重合，按钮直接盖住血条和耐力条右段。挪到血条面板左侧并留 8px 间隙。
+       ⚠️ #vitals 是 content-box：168px + 左右 padding 20px + 边框 2px = 实际 190px，
+       所以这里要 right:12+190+8=210px，不能按 168px 算成 188px。 */
+    position: fixed; top: 12px; right: 210px; width: 64px; height: 40px; border-radius: 20px;
     background: rgba(142,68,173,0.9); color: #fff; font: bold 14px/40px sans-serif; text-align: center; z-index: 20;
   }
   #musicBtn {
