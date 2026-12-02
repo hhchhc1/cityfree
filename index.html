@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261202-fix609-rage-hint-5s">
+<meta name="cf-build" content="20261202-fix610-magic-fx-dev-carpolice">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -14981,9 +14981,15 @@ function spawnInvasionForce(q) {
     try { spawnPoliceCar(2); } catch (e) {}
     if (policeCars.length <= n0) continue;
     const pc = policeCars[policeCars.length - 1];
-    pc.x = cp.x; pc.z = cp.z; pc.angle = Math.PI; pc.speed = 0;
+    // 【2026-12-02·fix610·用户："警车从远处开到战场，然后下车攻击入侵者"】
+    // 原来警车直接刷在战场阵位上（瞬移出现），看不到"增援赶到"的过程。
+    // 现在出生在战场南侧 55~85m 的城市路面，先朝阵位全速开进来，到场（d<20）再下车作战。
+    const sx = Math.max(-170, Math.min(170, cp.x * 0.72 + (Math.random() - 0.5) * 44));
+    const sz = -244 - Math.random() * 28;
+    pc.x = sx; pc.z = sz; pc.angle = Math.PI; pc.speed = 16;
     pc._invPoliceCar = true; pc.retire = false; pc.dispatched = false; pc.dispatchT = 0;
-    pc.group.position.set(cp.x, terrainHeight(cp.x, cp.z), cp.z);
+    pc._invGoalX = cp.x; pc._invGoalZ = cp.z;   // 战场阵位 = 驶入目标点
+    pc.group.position.set(sx, terrainHeight(sx, sz), sz);
     pc.group.rotation.y = Math.PI;
   }
   // 【fix577】市民义勇：guard 站进最南战壕东段，flank 从东侧内圈包抄；人数略增加，三支部队一眼可见
@@ -25907,6 +25913,13 @@ function inv588MagicVolley(w) {
       volley.push({ k: 'shotgun', d: 20, s: sp.s + (i - 1) * 0.042, r: 60, rkt: false });
     }
   }
+  // 【2026-12-02·fix610·用户："第一人称的万花筒太闪太多，把视野全挡住了"】
+  // 两个来源叠在一起：
+  //   ① 霰弹的 kind 传的是 'shotgun' → tracerKind 走 'spread' → 每颗弹丸又裂成 7 条曳光弹，
+  //      3 颗 = 21 条，加上其它 10 条一共 31 条，满屏光柱；
+  //   ② 每条弹道都在枪口 1m 处喷 2 颗 0.09m 的方块粒子，13 条 = 26 颗糊在镜头上。
+  // 现在：霰弹改用细单线（'pistol'），第一人称不喷枪口粒子、命中火花也减半。
+  const _fpMagic = !!(typeof PROGRESS !== 'undefined' && PROGRESS.firstPerson && state === 'walk');
   for (const sp of volley) {
     const a = baseA + sp.s + (Math.random() - 0.5) * (sp.k === 'shotgun' ? 0.030 : 0.022);
     const dx = Math.sin(a), dz = Math.cos(a);
@@ -25920,12 +25933,13 @@ function inv588MagicVolley(w) {
     let ty = hit ? hit.cy : my + magicSlope * travel;
     const _endGround = terrainHeight(tx, tz) + 0.08;
     if (ty < _endGround) ty = _endGround;
-    spawnTracer(px + dx * 0.6, my, pz + dz * 0.6, tx, ty, tz, sp.k, sp.rkt ? 0.5 : 0.34);
-    spawnBurst(px + dx * 1.0, pz + dz * 1.0, sp.rkt ? 0xff9944 : 0xffee88, sp.rkt ? 5 : 2, my);
+    spawnTracer(px + dx * 0.6, my, pz + dz * 0.6, tx, ty, tz, sp.k === 'shotgun' ? 'pistol' : sp.k, sp.rkt ? 0.5 : 0.34);
+    // 第一人称枪口贴脸：不再生成枪口火花
+    if (!_fpMagic) spawnBurst(px + dx * 1.0, pz + dz * 1.0, sp.rkt ? 0xff9944 : 0xffee88, sp.rkt ? 5 : 2, my);
     const flight = Math.max(0.04, Math.min(0.9, hd / 210));
     queueBullet(tx, ty, tz, flight, function () {
       try {
-        spawnBurst(tx, tz, 0xffdd66, sp.rkt ? 18 : 5);
+        spawnBurst(tx, tz, 0xffdd66, sp.rkt ? (_fpMagic ? 8 : 18) : (_fpMagic ? 2 : 5));
         if (sp.rkt) { try { spawnFireball(tx, ty + 0.5, tz, 0.9, 4.2, 0.4, 0xffaa44); } catch (e) {} }
         // 【fix600】霰弹命中后的溅射半径也从 3.2 收到 2.2，避免一颗弹丸刮到一大片。
         const R = sp.rkt ? 6.5 : (sp.k === 'shotgun' ? 2.2 : 3.2);
@@ -28011,7 +28025,14 @@ function updatePoliceCar(pc, dt) {
   }
   // 【fix581】入侵期间警车改打外敌：原来只看通缉玩家，所以战场上一辆警车都没有。
   const invTgt = invasionActive ? nearestInvader(pc.x, pc.z, 400) : null;
-  const target = invTgt ? { x: invTgt.x, z: invTgt.z }
+  // 【fix610】还没开到阵位的警车先奔阵位，别隔着两百米就直冲敌人（那样会一路顶在战壕上）。
+  let _invGoal = null;
+  if (invasionActive && pc._invGoalX !== undefined && !pc._invDropped) {
+    const _gd = Math.hypot(pc._invGoalX - pc.x, pc._invGoalZ - pc.z);
+    if (_gd > 20) _invGoal = { x: pc._invGoalX, z: pc._invGoalZ };
+  }
+  const target = _invGoal ? _invGoal
+              : invTgt ? { x: invTgt.x, z: invTgt.z }
               : (state === 'drive') ? { x: currentCar.x, z: currentCar.z }
               : { x: person.position.x, z: person.position.z };
   const dx = target.x - pc.x, dz = target.z - pc.z;
@@ -28066,7 +28087,10 @@ function updatePoliceCar(pc, dt) {
     pc._invLastX = pc.x; pc._invLastZ = pc.z;
   }
   if (invasionActive && invTgt && !pc.dispatched && !pc._invDropped) {
-    if (d < 20 || (pc.stuckT || 0) > 3 || (pc._invStuckT || 0) > 2.5) {
+    // 【fix610】开到自己阵位 20m 内就算"抵达战场"，停车下人；不必非得贴到敌人身上。
+    const _atGoal = (pc._invGoalX !== undefined) &&
+      Math.hypot(pc._invGoalX - pc.x, pc._invGoalZ - pc.z) <= 20;
+    if (d < 20 || _atGoal || (pc.stuckT || 0) > 3 || (pc._invStuckT || 0) > 2.5) {
       pc.dispatched = true; pc.dispatchT = 0.6; pc.doorT = 0.7;
       pc.stuckT = 0; pc.recoverT = 0; pc._invDropped = true;
       sfx('enter');
@@ -29814,7 +29838,9 @@ function renderStats() {
   for (const sk of SKILLS) {
     const cur = player[sk.key] || 0;
     // Task #11：开发者模式放开 10 点上限，方便核对"加到很高时加成还合不合理"
-    const cap = sk.max;   // fix268：开发者模式同样最多 10 点   // 【fix207】开发者模式不再放宽到 99，和普通模式一致
+    // 【2026-12-02·fix610·用户："开发者模式下这些可以随意加点，不受等级限制，不用技能点"】
+    // 开发者模式 cap 放到 99，且加点不扣技能点（buySkill 里同步处理）。
+    const cap = devMode ? 99 : sk.max;
     const maxed = cur >= cap, afford = player.skillPoints > 0 && !maxed;
     const now = skillGain(sk, cur);
     const next = maxed ? 0 : skillGain(sk, cur + 1) - now;
@@ -29857,9 +29883,10 @@ function renderStats() {
 function buySkill(key) {
   const sk = SKILLS.find(s => s.key === key); if (!sk) return;
   // Task #11：开发者模式突破 10 点上限（上限 99），好核对高加点时的加成曲线
-  const cap = sk.max;   // fix268：开发者模式同样最多 10 点   // 【fix207】开发者模式不再放宽到 99，和普通模式一致
+  // 【fix610】开发者模式：cap 99、不检查技能点、不扣技能点（用户要求随意加点）
+  const cap = devMode ? 99 : sk.max;
   if (player[sk.key] >= cap) return;
-  if (player.skillPoints <= 0) { setHint('技能点不足，去击杀敌人升级'); return; }
+  if (!devMode && player.skillPoints <= 0) { setHint('技能点不足，去击杀敌人升级'); return; }
   // 【2026-10-13】加点前先记下"这一行到底会改哪个数值、加完变成多少"。
   // 用户报"我升的是耐力，生命还是会加"—— 数值逻辑本身没串（加耐力 maxHp 恒为 65，
   // 已用探针验证），真正的问题是面板只写"当前 +56% · 下一级 +8%"，
@@ -29867,7 +29894,7 @@ function buySkill(key) {
   // 现在每次加点都用 setHint 明说："耐力上限 2→3　耐力 106 → 111"。
   const _label = SK_OF_LABEL[sk.of] || sk.name;
   const _before = statValueOf(sk.of);
-  player.skillPoints--;
+  if (!devMode) player.skillPoints--;   // 【fix610】开发者模式不扣技能点
   player[sk.key]++;
   recomputeStats();
   achUnlock('stronger');       // 【fix507】俺变得更强壮了：第一次用升级点升级属性
