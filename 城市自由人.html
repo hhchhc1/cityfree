@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261202-fix608-heli-wreck">
+<meta name="cf-build" content="20261202-fix609-rage-hint-5s">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -17178,14 +17178,24 @@ function lightCrimeLocked() { return wanted >= LIGHT_CRIME_CAP - 1e-6; }
 // 返回 true 表示真的加了星。
 // 注意：这里不用独立计数器 —— 直接看当前 wanted。这样"先撞人把星级顶到 2 星、
 // 再回头开车撞人"也不会继续加（旧写法用独立计数器就会漏掉这种情况）。
+// 【2026-12-02·fix609·用户："六星之后干坏事，倒计时重置的提示词太频繁，5 秒才能触发一次"】
+// 六星期间撞人/杀人会把 180 秒平息倒计时清零，这个机制保留；
+// 但提示（顶部 hint + 飘字）改成 5 秒最多弹一次，避免连续撞人时刷屏。
+var _rageResetHintT = 0;
+function rageResetHint(byCar) {
+  const now = performance.now();
+  if (now - _rageResetHintT < 5000) return;
+  _rageResetHintT = now;
+  try { setHint(byCar ? '六星通缉：你撞了人，180 秒平息倒计时重新开始！' : '六星通缉：你又犯事了，180 秒平息倒计时重新开始！'); } catch (e) {}
+  try { floatText('六星 · 倒计时重置', '#ff3355'); } catch (e) {}
+}
 function lightCrimeWanted(step, cap, color) {
   // 【fix575】入侵期间玩家一切行为都不升星（开枪/撞人/击杀外敌/误伤都不算）
   if (invNoWanted()) return false;
   // 【fix589】六星期间撞人就是"犯错"：轻罪不加星，但要把 180 秒平息倒计时清零重来
   if (civilRage && wanted >= 6 - 1e-6) {
     wantedDecay = 0;
-    try { setHint('六星通缉：你撞了人，180 秒平息倒计时重新开始！'); } catch (e) {}
-    try { floatText('六星 · 倒计时重置', '#ff3355'); } catch (e) {}
+    rageResetHint(true);
     return false;
   }
   const lim = Math.min(cap, LIGHT_CRIME_CAP);
@@ -18162,8 +18172,7 @@ function addWanted(n) {
   // 六星已经是最高档，加星不会突破 6，但每次犯事都要重新熬满 180 秒才能平息。
   if (civilRage && wanted >= 6 - 1e-6) {
     wantedDecay = 0;
-    try { setHint('六星通缉：你又犯事了，180 秒平息倒计时重新开始！'); } catch (e) {}
-    try { floatText('六星 · 倒计时重置', '#ff3355'); } catch (e) {}
+    rageResetHint(false);
     return;
   }
   const step = (wanted >= 4) ? 0.5 : n;
