@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261202-fix607-rightmouse-fire">
+<meta name="cf-build" content="20261202-fix608-heli-wreck">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -17306,12 +17306,11 @@ const WEAPONS = {
   minigun:{ name: '加特林',   type: 'gun',   dmg: 11,  range: 135,  price: 15000, auto: true,  ammo: '762',   fireCd: 0.06, mag: 100, reload: 3.0, bulletSpeed: 220, icon: '🔫', pose: 'rifle' },
   // 【fix588】战场限时"神奇武器"：不占商店、一次射击同时喷出多种弹道。
   // 【fix595】新增 925 碎片永久合成路线：永久持有后开火消耗万花筒子弹。
-  // 【2026-12-02·fix606·用户："发射频率太低，射速变快"】
-  // fireCd 0.09s 意味着按住时每秒喷 11 轮，但永久版又按 1 秒 1 发扣弹 → 白打且手感乱。
-  // 改成 0.20s（每秒 5 轮），配合"每次开火扣 1 发"，按一次只出一轮、按住是稳定连射，
-  // 既比原来 1 秒 1 发快 5 倍，也不会瞬间倾泻弹药。
+  // 【2026-12-02·fix606】短暂调到 0.20s 稳定连射。
+  // 【2026-12-02·fix608·用户："把这个万花筒的攻击频率恢复原来"】改回 0.09s 的高射速手感；
+  // 弹药仍按 fix606 的规则"每次开火扣 1 发"，不再有 1 秒白打的漏洞。
   magic:  { name: '奇袭万花筒', type: 'gun', dmg: 34, range: 180, price: 0, auto: true,
-            fireCd: 0.20, magic: true, model: 'magic', icon: '✨', pose: 'rifle',
+            fireCd: 0.09, magic: true, model: 'magic', icon: '✨', pose: 'rifle',
             desc: '一次射出步枪、霰弹、加特林与火箭弹的混合火力。战场拾到的是 25 秒限时版；杀死入侵者收集 925 个碎片可合成永久版，之后只有万花筒子弹能补充，每次开火消耗 1 发。' }
 };
 // 命中部位倍率：头 2.5 / 身 1.0 / 腿 0.6（狙击枪 oneShot 时忽略倍率，见 shoot()）
@@ -30916,18 +30915,99 @@ function damageMilHeli(n) {
 function crashMilHeli() {
   if (!milHeli) return;
   const x = milHeli.x, y = milHeli.y, z = milHeli.z;
+  const g = milHeli.group, ang = milHeli.angle || 0;
   try { spawnFireball(x, y, z, 1.4, 6.0, 0.5, 0xffb347); } catch (e) {}
   try { spawnBurst(x, z, 0xffaa33, 26, y); } catch (e) {}
   try { sfxNear('boom', x, z, 170); } catch (e) {}
   try { floatText('击落军方直升机', '#ffd54f'); } catch (e) {}
   try { setHint('军方直升机被击落！'); } catch (e) {}
-  // 残骸坠地砸伤附近的人
-  try { blastPeople(x, z, 9, d => Math.round(4 + 14 * (1 - d / 9)), 3, 0, 0, 'gun'); } catch (e) {}
-  const pd = Math.hypot(person.position.x - x, person.position.z - z);
-  if (pd < 9) hurtPlayer(Math.round(5 + 15 * (1 - pd / 9)), true);
-  clearMilHeli();
+  // 【2026-12-02·fix608·用户："直升机被打爆之后，弄一个和它外形相似的黑色模型，缓缓下降"】
+  // 原来这里直接 clearMilHeli() 把机身从场景里删掉，空中只闪一下火球就没了。
+  // 现在把原 group 交给坠机残骸系统：染成焦黑、边自旋边缓缓下降、一路冒黑烟，
+  // 落地再炸一次并砸伤周围，焦黑机身留 8 秒淡出。空中的爆点不再直接伤地面。
+  milHeli = null;
+  try { spawnHeliWreck(g, x, y, z, ang); } catch (e) {}
   milHeliCd = 90;   // 打下来之后要等 90 秒才会有下一架
   milHeliKilled = true;   // 【fix552】双载具都被打爆 → 激起民愤
+}
+// 【fix608】坠机残骸：保留原机身（外形一致），材质统一换成深灰近黑
+var heliWrecks = [];
+function spawnHeliWreck(g, x, y, z, ang) {
+  if (!g) return;
+  try {
+    g.traverse(o => {
+      if (o.isMesh) {
+        try {
+          const mat = new THREE.MeshLambertMaterial({ color: 0x141416, emissive: 0x08080a });
+          o.material = Array.isArray(o.material) ? o.material.map(() => mat) : mat;
+        } catch (e) {}
+      } else if (o.isSprite || o.isPoints) {
+        try { o.visible = false; } catch (e) {}   // 航行灯/光点直接熄灭
+      }
+    });
+  } catch (e) {}
+  g.position.set(x, y, z);
+  g.rotation.set(0, ang, 0);
+  try { scene.add(g); } catch (e) {}
+  heliWrecks.push({
+    group: g, x: x, y: y, z: z, ang: ang,
+    vy: -1.6,                              // 起始下降速度：先慢，再越来越快
+    spin: 0.9 + Math.random() * 0.9,
+    rot: ang, t: 0, smokeT: 0,
+    landed: false, rest: 0,
+    ground: terrainHeight(x, z)
+  });
+}
+function updateHeliWrecks(dt) {
+  for (let i = heliWrecks.length - 1; i >= 0; i--) {
+    const w = heliWrecks[i];
+    w.t += dt;
+    if (!w.landed) {
+      w.vy = Math.max(-8.5, w.vy - dt * 2.6);
+      w.y += w.vy * dt;
+      w.rot += w.spin * dt;
+      const sway = Math.min(1, w.t * 0.8);
+      const px = w.x + Math.sin(w.t * 1.7) * 1.6 * sway;
+      const pz = w.z + Math.cos(w.t * 1.35) * 1.4 * sway;
+      w.group.position.set(px, w.y, pz);
+      w.group.rotation.y = w.rot;
+      w.group.rotation.z = Math.sin(w.t * 1.2) * 0.38;   // 侧倾摇摆
+      w.group.rotation.x = Math.cos(w.t * 0.95) * 0.22;
+      w.smokeT += dt;
+      if (w.smokeT > 0.10) {
+        w.smokeT = 0;
+        try { emitSmoke(px, w.y + 0.5, pz, true); } catch (e) {}
+        if (Math.random() < 0.45) { try { spawnBurst(px, pz, 0xff8833, 1, w.y); } catch (e) {} }
+      }
+      if (w.y <= w.ground + 0.7) {
+        w.y = w.ground + 0.7;
+        w.landed = true;
+        w.rest = 8;
+        w.group.position.set(px, w.y, pz);
+        w.group.rotation.set(0.12, w.rot, 0.18);
+        try { spawnFireball(px, w.y + 0.4, pz, 1.7, 8, 0.6, 0xffa040); } catch (e) {}
+        try { spawnBurst(px, pz, 0xff6600, 34, w.y); } catch (e) {}
+        try { sfxNear('boom', px, pz, 210); } catch (e) {}
+        try { blastPeople(px, pz, 11, d => Math.round(6 + 20 * (1 - d / 11)), 3, 0, 0, 'gun'); } catch (e) {}
+        const pd = Math.hypot(person.position.x - px, person.position.z - pz);
+        if (pd < 11) hurtPlayer(Math.round(6 + 18 * (1 - pd / 11)), true);
+      }
+    } else {
+      w.rest -= dt;
+      if (w.rest < 1.5) {
+        const k = Math.max(0, w.rest / 1.5);
+        w.group.traverse(o => {
+          if (o.isMesh && o.material && !Array.isArray(o.material)) {
+            try { o.material.transparent = true; o.material.opacity = k; } catch (e) {}
+          }
+        });
+      }
+      if (w.rest <= 0) {
+        try { scene.remove(w.group); } catch (e) {}
+        heliWrecks.splice(i, 1);
+      }
+    }
+  }
 }
 // 【fix549】军方直升机机腹链炮的单发：带散布、粗曳光、枪口火花
 // 【fix552】连发：单发伤害 2→1、命中率下调，总 DPS 与原来持平（约 3.5/秒），但打起来是连续的
@@ -31989,6 +32069,8 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
   try { updateMilHeli(dt); } catch (e) { console.error('[mil heli]', e); }
   // 【fix545】五星 + 玩家占了直升机 → 军方改派坦克（同样放在载具大 try 之外）
   try { updateMilTank(dt); } catch (e) { console.error('[mil tank]', e); }
+  // 【fix608】直升机坠机残骸：染黑机身缓缓下降 → 落地爆炸 → 焦黑残骸淡出
+  try { updateHeliWrecks(dt); } catch (e) { console.error('[heli wreck]', e); }
   // 【fix584】异族载具自动驾驶：无人时自动追击玩家/市民/警察/军方，玩家开过再下车也照常动
   try { updateAlienVehicles(dt); } catch (e) { console.error('[alien vehicles]', e); }
   // 【fix558】五星期间基地停机坪上的飞机/坦克"已出动"，基地里不再有停着的
