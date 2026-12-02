@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261202-fix611-demon-flag-warscore">
+<meta name="cf-build" content="20261202-fix612-lamp-fade">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -30303,14 +30303,25 @@ function initStreetLightPool() {
   for (let i = 0; i < 4; i++) {   // 6 -> 10 -> 4：点光源是夜里最贵的一项，只留最近 4 盏
     const pl = new THREE.PointLight(0xffdca8, 0, 34, 2);
     pl.visible = false;
+    // 【fix612】每个复用光源记住自己当前照着哪盏灯，换灯时先暗下去再挪过去。
+    pl.userData.slot = { lamp: null, next: null, phase: 'idle', t: 0 };
     scene.add(pl);
     streetLightPool.push(pl);
   }
 }
 const _lampNear = [];
+var _streetLightLastT = 0;
 // 注：LAMP_DRAW_RADIUS 原先用来剔除远处灯罩/光斑，已按需求改为整夜常亮，故不再使用。
 const LAMP_LIT_RADIUS  = 46;   // 真正点亮的 PointLight 距离
 const LAMP_HALO_RADIUS = 160;  // 灯罩/地面光斑的绘制半径（与雾的 near=160 对齐，边界会被雾盖住，看不出突然消失）
+// 【fix612·2026-12-02·用户："新城市的路灯总是一直闪烁明暗"】
+// 新城路灯每 48m 一盏、两侧都有，而全城只有 4 盏可复用 PointLight。
+// 原来每 2 帧就按"最近 4 盏"重新排序分配，玩家一走路光源就在灯杆间瞬移、
+// 强度还按距离突变，看起来就是不停闪烁。现在：换灯要近 8m 以上才触发（迟滞），
+// 旧灯超过 56m 才强制释放；换灯时先 0.22s 淡出、挪位、再 0.22s 淡入。
+const LAMP_SWAP_MARGIN = 8;
+const LAMP_RELEASE_R = 56;
+const LAMP_FADE_SEC = 0.22;
 function updateStreetLights() {
 
   const nightF = Math.max(0, Math.min(1, 1 - dayLightF * 1.7));
@@ -30372,16 +30383,88 @@ function updateStreetLights() {
     if (on && d2 < litR2) _lampNear.push({ L: L, d: Math.sqrt(d2) });
   }
   _lampNear.sort(function (a, b) { return a.d - b.d; });
+  // 【fix612】分配/淡入淡出。updateStreetLights 每 2 帧才跑一次，这里用真实时间算淡变，
+  // 不然 30Hz 下按帧数淡会导致快机器慢机器闪烁速度不一样。
+  const nowT = performance.now();
+  const dtL = Math.min(0.12, Math.max(0, (nowT - (_streetLightLastT || nowT)) / 1000));
+  _streetLightLastT = nowT;
+  if (!on) {
+    for (let k = 0; k < streetLightPool.length; k++) {
+      const pl = streetLightPool[k], S = pl.userData.slot;
+      pl.visible = false; pl.intensity = 0;
+      S.lamp = null; S.next = null; S.phase = 'idle'; S.t = 0;
+    }
+    return;
+  }
+  // ① 先把当前灯和正在淡入的目标都占住：同一盏灯不能被两个复用光源同时接管。
+  const used = [];
+  const isUsed = L => used.indexOf(L) >= 0;
+  const markUsed = L => { if (L && !isUsed(L)) used.push(L); };
+  // 自己的灯/淡入目标虽然也在 used 里，但不能被当成"被别人占了"而重新清空目标，
+  // 否则淡出永远走不完（fix612 实测踩过这个坑）。
+  const takenByOther = (L, self) => isUsed(L) && self.indexOf(L) < 0;
   for (let k = 0; k < streetLightPool.length; k++) {
-    const pl = streetLightPool[k];
-    const e = _lampNear[k];
-    if (!e || !on) { pl.visible = false; pl.intensity = 0; continue; }
+    const S = streetLightPool[k].userData.slot;
+    if (S.lamp) markUsed(S.lamp);
+    if (S.next) markUsed(S.next);
+  }
+  // ② 选目标：正在淡入淡出的槽保持原目标不打断；空闲槽才按"近 8m 以上才换"重新挑。
+  //    当前灯超出释放半径也不能直接置空（会 1.35→0 硬灭），要走同一套淡出。
+  for (let k = 0; k < streetLightPool.length; k++) {
+    const S = streetLightPool[k].userData.slot;
+    const self = [S.lamp, S.next];
+    const curD = S.lamp ? Math.hypot(S.lamp.x - px, S.lamp.z - pz) : Infinity;
+    const curValid = !!(S.lamp && curD <= LAMP_RELEASE_R);
+    let effective = (S.phase !== 'idle') ? S.next : (curValid ? S.lamp : null);
+    if (S.phase === 'idle' && S.lamp && !curValid) {
+      S.next = null; S.phase = 'out'; S.t = 0; effective = null;
+    }
+    if (S.phase === 'idle') {
+      let target = effective;
+      if (target) {
+        let best = null, bestD = 0;
+        for (let j = 0; j < _lampNear.length; j++) {
+          const e = _lampNear[j];
+          if (takenByOther(e.L, self) || e.L === target) continue;
+          best = e.L; bestD = e.d; break;
+        }
+        if (best && curD - bestD > LAMP_SWAP_MARGIN) target = best;
+      } else {
+        for (let j = 0; j < _lampNear.length; j++) {
+          if (takenByOther(_lampNear[j].L, self)) continue;
+          target = _lampNear[j].L; break;
+        }
+      }
+      if (target !== effective) { S.next = target; S.phase = 'out'; S.t = 0; }
+    }
+    if (S.next) markUsed(S.next);
+  }
+  // ③ 淡出 → 挪位（此时强度为 0，看不见跳变）→ 淡入；强度仍按当前灯距离衰减。
+  for (let k = 0; k < streetLightPool.length; k++) {
+    const pl = streetLightPool[k], S = pl.userData.slot;
+    let fade = 1;
+    if (S.phase === 'out') {
+      S.t += dtL;
+      fade = Math.max(0, 1 - S.t / LAMP_FADE_SEC);
+      if (S.t >= LAMP_FADE_SEC) {
+        S.lamp = S.next; S.next = null;
+        S.phase = S.lamp ? 'in' : 'idle'; S.t = 0; fade = 0;
+      }
+    }
+    else if (S.phase === 'in') {
+      S.t += dtL;
+      fade = Math.min(1, S.t / LAMP_FADE_SEC);
+      if (S.t >= LAMP_FADE_SEC) { S.phase = 'idle'; S.t = 0; fade = 1; }
+    }
+    const L = S.lamp;
+    if (!L) { pl.visible = false; pl.intensity = 0; continue; }
+    const d = Math.hypot(L.x - px, L.z - pz);
     pl.visible = true;
-    pl.position.set(e.L.x, e.L.y, e.L.z);
+    pl.position.set(L.x, L.y, L.z);
     // 强度砍半（6 -> 3）：原来灯下过曝一片白，看不清路面
-    // 距离衰减改成平方根式：远处 54m 处的灯仍有微弱余光，近处不至于刺眼
     // 【fix523】基地泛光灯比普通街灯亮 70%：高杆灯离地面 11.55m，灯头下移后仍要压得住整片操场
-    pl.intensity = 3 * (e.L.base ? 1.7 : 1) * nightF * (1 - 0.55 * Math.min(1, e.d / LAMP_LIT_RADIUS));
+    pl.intensity = 3 * (L.base ? 1.7 : 1) * nightF *
+      (1 - 0.55 * Math.min(1, d / LAMP_LIT_RADIUS)) * fade;
   }
 }
 
