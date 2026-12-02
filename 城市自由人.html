@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261202-fix610-magic-fx-dev-carpolice">
+<meta name="cf-build" content="20261202-fix611-demon-flag-warscore">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -591,6 +591,19 @@
   #raceGuide .rg-lab { font-size: 10px; color: #cfe8da; text-align: center; text-shadow: 0 2px 6px rgba(0,0,0,.95); }
   /* 赛车任务：比赛过程中顶部显示剩余时间倒计时 */
   #raceCdHud { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 94; display: none; pointer-events: none; font-family: sans-serif; background: linear-gradient(180deg, rgba(20,24,14,.92), rgba(12,16,10,.9)); border: 1px solid rgba(255,210,74,.55); border-radius: 8px; padding: 6px 14px; color: #ffd76a; font-size: 14px; font-weight: bold; font-variant-numeric: tabular-nums; box-shadow: 0 4px 18px rgba(0,0,0,.45); letter-spacing: .5px; white-space: nowrap; }
+  /* 【fix611】入侵战损比：开战后挂在顶部中央，左边红=异族打死守方，右边绿=守方打死异族。 */
+  #invWarScore {
+    position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 94;
+    display: none; pointer-events: none; font-family: sans-serif; white-space: nowrap;
+    background: linear-gradient(180deg, rgba(30,14,16,.93), rgba(14,10,12,.89));
+    border: 1px solid rgba(255,110,80,.55); border-left: 4px solid #ff4b3e; border-right: 4px solid #4dff88;
+    border-radius: 8px; padding: 6px 14px; color: #ffe9e5; font-size: 13px; font-weight: bold;
+    font-variant-numeric: tabular-nums; letter-spacing: .5px; text-shadow: 0 1px 3px #000;
+    box-shadow: 0 4px 18px rgba(0,0,0,.5); -webkit-user-select: none; user-select: none;
+  }
+  #invWarScore .ws-foe { color: #ff8b72; }
+  #invWarScore .ws-def { color: #7dffa8; }
+  #invWarScore .ws-sep { color: #c9b8ae; margin: 0 10px; font-weight: normal; }
 
   #questOffer {
     position: fixed; inset: 0; z-index: 98; display: none;
@@ -1002,6 +1015,8 @@
   <div id="raceGuide"><div class="rg-arrow">▲</div><div class="rg-dist">0m</div><div class="rg-lab">检查点</div></div>
   <!-- 赛车任务：比赛过程中显示剩余时间倒计时 -->
   <div id="raceCdHud"></div>
+  <!-- 【fix611】外族入侵：开战后显示双方战损比 -->
+  <div id="invWarScore"></div>
   <!-- 走进任务点后弹出的接受/放弃面板 -->
   <div id="questOffer" style="display:none">
     <div class="qo-card">
@@ -1568,6 +1583,13 @@ function inv588TankHitsTall(x, z, r, gy) {
 // 原来各分支只认 resident 和 cop，所以军方飞机坦克完全不会被敌人打掉。
 function inv588DamageTarget(tgt, dmg, gun, fromX, fromZ, attacker) {
   if (!tgt) return;
+  // 【fix611】战损比：外敌开火时先记射手。玩家这条链路 npcShotPlayer 不往下传 fromUnit，
+  // 所以单独挂到 person 上；死亡分支（hurtPlayer）会在 4 秒窗内读它。
+  if (invHostileShooter(attacker)) {
+    if (tgt.player) { person._invKiller = attacker; person._invKillerT = performance.now(); }
+    else if (tgt.isCop) invWarMarkKiller(tgt.cop || tgt, attacker);
+    else if (tgt.hp !== undefined) invWarMarkKiller(tgt, attacker);
+  }
   // 【fix595】把攻击者传下去：只有异族入侵者/敌方载具打玩家才用红色 hostile 弹道。
   if (tgt.player) { npcShotPlayer(dmg, fromX, fromZ, gun || 'rifle', false, attacker); return; }
   if (tgt.isCop) { try { hitCop(tgt.cop || tgt, dmg, 'npc'); } catch (e) {} return; }
@@ -7737,7 +7759,11 @@ var AIRLINER = null;
       m.position.set(x, y, z); m.rotation.x = rx; scene.add(m); return m;
     };
 
-    // (1) 战地指挥所：混凝土主体 + 沙袋屋顶 + 天线 + 红旗，位于战场西北高地
+    // (1) 战地指挥所：混凝土主体 + 沙袋屋顶 + 天线，位于战场西北高地
+    // 【2026-12-02·fix611·用户："这个红旗我不是让你移除了吗"】
+    // fix589 只删了**基地门口**那面纯红旗，战场西北指挥所天线上还挂着一面
+    // 0.08×1.8×1.2 的纯红布（截图里那面），和恶魔旗撞色且无作用。这里一并移除布面，
+    // 天线杆保留（上面还有 rust 横杆，不影响地标辨识）。
     {
       const cx = -158, cz = -498, y = gy(cx, cz);
       putB(boxG(16, 3.2, 10), oliveD, cx, y + 1.6, cz);
@@ -7746,7 +7772,6 @@ var AIRLINER = null;
       putB(boxG(10, 0.5, 0.14), glass, cx, y + 2.4, cz + 5.12);
       putB(boxG(0.14, 4.2, 0.14), steel, cx + 6, y + 5.4, cz - 3);
       putB(boxG(2.6, 0.08, 0.08), rust, cx + 6, y + 7.1, cz - 3);
-      putB(boxG(0.08, 1.8, 1.2), red, cx + 6, y + 6.4, cz - 2.4);
       solid(cx, cz, 16, 10, y, 3.6);
     }
 
@@ -8358,14 +8383,16 @@ function cfFlagTexture(kind) {
   return tex;
 }
 // 造一面旗：旗杆 + 杆顶金球 + 底座 + 布面（顶点可做飘动）
-function makeBattleFlag(kind, x, z, poleH) {
+// 【fix611·2026-12-02·用户："把异族的恶魔旗做得再高再大再亮一点，不然都看不见"】
+// fix599 两面旗统一 4.0×2.4 / 杆 8.0~10.2，恶魔旗在 300m 开外还是一个小点。
+// 现在恶魔旗单独传 opts：杆 13.5m、旗面 5.6×3.2m、自发光再提一档，并挂一圈红色光环
+// + 一道半透明光柱（作为 g 的子节点，旗手扛着走时自动跟随，不会残留在原地）。
+function makeBattleFlag(kind, x, z, poleH, opts) {
   const g = new THREE.Group();
   const gy0 = terrainHeight(x, z);
   g.position.set(x, gy0, z);
-  // 【2026-11-30·fix599·用户："把己方和敌方的旗子加大加高加亮"】
-  // 原旗面 2.7×1.72m，夜里城市旗完全不自发光；现在统一放大到 4.0×2.4m，
-  // 旗杆加粗、杆顶金球加大，两面旗都加贴图自发光，远处和夜战都能一眼看到。
-  const clothW = 4.0, clothH = 2.4;
+  const _o = opts || {};
+  const clothW = _o.clothW || 4.0, clothH = _o.clothH || 2.4;
   const poleMat = new THREE.MeshLambertMaterial({ color: 0x8a8270 });
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, poleH, 10), poleMat);
   pole.position.y = poleH / 2; g.add(pole);
@@ -8384,20 +8411,42 @@ function makeBattleFlag(kind, x, z, poleH) {
   const _flagTex = cfFlagTexture(kind);
   const clothMat = new THREE.MeshLambertMaterial({
     map: _flagTex, side: THREE.DoubleSide, transparent: true, alphaTest: 0.02,
-    // 【fix599】两面旗都自发光：恶魔旗 1.15，城市旗 0.6；夜里不再只剩一根黑杆。
+    // 【fix599】两面旗都自发光；【fix611】恶魔旗 1.15 → 1.75，夜里几百米外也能认出来。
     emissive: new THREE.Color(0xffffff),
     emissiveMap: _flagTex,
-    emissiveIntensity: (kind === 'demon' ? 1.15 : 0.60)
+    emissiveIntensity: (kind === 'demon' ? 1.75 : 0.60)
   });
   const cloth = new THREE.Mesh(clothGeo, clothMat);
   cloth.position.set(0.1, poleH - clothH / 2 - 0.15, 0);
   g.add(cloth);
+  // 【fix611】恶魔旗专属信标：地面两圈红环 + 一道细光柱。挂在旗杆 group 下，
+  // 所以旗手扛旗推进时信标跟着旗走；旗子被胜利/过场隐藏时信标也一起消失。
+  let beacon = null;
+  if (kind === 'demon') {
+    beacon = new THREE.Group();
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xff3820, transparent: true, opacity: 0.72, depthWrite: false,
+      side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false
+    });
+    const ring1 = new THREE.Mesh(new THREE.RingGeometry(4.6, 5.6, 40), ringMat);
+    ring1.rotation.x = -Math.PI / 2; ring1.position.y = 0.12; beacon.add(ring1);
+    const ring2 = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.8, 32), ringMat.clone());
+    ring2.rotation.x = -Math.PI / 2; ring2.position.y = 0.14; beacon.add(ring2);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xff5530, transparent: true, opacity: 0.13, depthWrite: false,
+      side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 4.2, poleH + 4, 20, 1, true), beamMat);
+    beam.position.y = (poleH + 4) / 2; beacon.add(beam);
+    g.add(beacon);
+    beacon.userData = { ring1, ring2, ringMat, ring2Mat: ring2.material, beamMat, t: 0 };
+  }
   registerDynamicObject(g);   // 旗面每帧动顶点，绝不能被静态合批吃掉
   scene.add(g);
   return {
     group: g, cloth, clothGeo, pole, poleH, clothW, clothH, kind, x, z, baseY: gy0,
     basePos: clothGeo.attributes.position.array.slice(0),   // 原始顶点，飘动时按它算
-    t: Math.random() * 6, drop: 0, raise: 1
+    beacon, t: Math.random() * 6, drop: 0, raise: 1
   };
 }
 // 【fix599】旗面静止时的中心高度：随旗面尺寸自动算，避免放大后压到杆底。
@@ -8452,8 +8501,10 @@ function makeInvFlagGuardGlow(x, z) {
 (function buildBattleFlags() {
   try {
     // 【fix599】城市旗 5.6→8.0m，恶魔旗 7.4→10.2m；旗面同步放大到 4.0×2.4m。
+    // 【fix611】恶魔旗再单独放大：杆 10.2→13.5m、旗面 4.0×2.4→5.6×3.2m。
     INV_FLAGS.city = makeBattleFlag('city', INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z, 8.0);
-    INV_FLAGS.demon = makeBattleFlag('demon', INV_FLAGS.demonHome.x, INV_FLAGS.demonHome.z, 10.2);
+    INV_FLAGS.demon = makeBattleFlag('demon', INV_FLAGS.demonHome.x, INV_FLAGS.demonHome.z, 13.5,
+      { clothW: 5.6, clothH: 3.2 });
     INV_FLAGS.demon.group.rotation.y = Math.PI;
     // 【fix580】旗位高亮：开战后提醒玩家「这里失守就输」
     INV_FLAGS.guardGlow = makeInvFlagGuardGlow(INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z);
@@ -8526,6 +8577,18 @@ function updateBattleFlags(dt) {
   if (!F || !F.city || !F.demon) return;
   if (F.city.group.visible) waveFlagCloth(F.city, dt);
   waveFlagCloth(F.demon, dt);
+  // 【fix611】恶魔旗信标脉冲：只要旗子可见就一直亮，白天/夜战都能从远处找到它。
+  const _bc = F.demon.beacon;
+  if (_bc && F.demon.group.visible) {
+    const bd = _bc.userData;
+    bd.t += dt;
+    const bp = 0.5 + 0.5 * Math.sin(bd.t * 2.4);
+    bd.ring1.scale.setScalar(1 + bp * 0.09);
+    bd.ring2.rotation.z += dt * 0.8;
+    bd.ringMat.opacity = 0.48 + bp * 0.34;
+    bd.ring2Mat.opacity = 0.62 + bp * 0.30;
+    bd.beamMat.opacity = 0.10 + bp * 0.10;
+  }
   // 举旗手：恶魔旗跟着他走（世界坐标跟随，不做父子挂载 —— 父子会被人物的缩放/倒地旋转带歪）
   const c = F.carrier;
   if (c && c.alive && !c.down && invasionActive && !F.cityLost) {
@@ -14119,6 +14182,22 @@ let questResultOpen = false;
 var invasionActive = false, invasionTick = 0, invasionTotal = 0;
 var invCarrierTick = 0;   // 【fix576b】举旗手重挑计时
 var invasionKilled = 0, invasionSpawned = 0, invasionSpawnTick = 0;   // 【fix576d】击杀配额/增援
+// 【fix611·2026-12-02·用户："开战之后弄一个战损比，就是异族士兵击杀的人数和守护城市的人击杀异族士兵的人数"】
+// foe = 外敌打死的守方人数（玩家/市民/城管/军方支援）；def = 守方打死的外敌人数。
+// 每场 spawnInvasionForce 开战时清零；HUD 只在 invasionActive 期间显示。
+var INV_WAR_SCORE = { foe: 0, def: 0 };
+function invWarReset() { INV_WAR_SCORE.foe = 0; INV_WAR_SCORE.def = 0; }
+// 外敌开火时把射手记在目标身上：击杀结算（killResident/killCop/hurtPlayer）时才知道是谁打的。
+// 4 秒时间窗避免"很久以前挨过外敌一枪，后来被别的东西打死"也算到外敌头上。
+function invWarMarkKiller(tgt, attacker) {
+  if (!invasionActive || !tgt) return;
+  if (!invHostileShooter(attacker)) return;
+  tgt._invKiller = attacker; tgt._invKillerT = performance.now();
+}
+function invWarKilledByFoe(tgt) {
+  return !!(invasionActive && tgt && tgt._invKiller && invHostileShooter(tgt._invKiller) &&
+            performance.now() - (tgt._invKillerT || 0) < 4000);
+}
 var invWinCutscene = null;   // 【fix576d】胜利后城市旗飘扬定格
 // 【fix580】入侵期间玩家阵亡不从医院/警局复活，而是从城市旗阵地重新投入战斗。
 // 只在 deathCam 结束进 arrest() 时消费一次；普通死亡流程完全不受影响。
@@ -14891,6 +14970,7 @@ function spawnInvasionForce(q) {
   invasionTotal = NEED;
   invasionKilled = 0;
   invasionSpawned = 0;
+  invWarReset();   // 【fix611】每场开战战损比从 0:0 重新计
   q.progressTotal = NEED; q.progressValue = 0;
   const px = person.position.x, pz = person.position.z;
   const _cols = Math.ceil(CAP / 3);
@@ -15183,10 +15263,11 @@ function updateInvasion(dt, q) {
     // 原来 _pd < _fd + 12 让外敌即使已经锁定了市民/警察，只要玩家再近 12m 内就改打玩家，
     // 于是一群敌人追着玩家跑。现在必须**没有正在交战的目标**才允许把玩家当目标。
     const _engageFoe = !!_foe && _fd <= 70;
-    // 【fix588】用户："为什么我会在城市内部看到入侵者，他们不应该只在战场吗？" ——
-    // 原来的外敌只要 60m 内没有友军就追玩家，玩家退回城里仍一路追出战场。
-    // 现在玩家必须本人也在战场内才会成为目标；人在城里时敌人继续扑城市旗/关口。
-    const _playerTgt = (_pd < 60 && !_engageFoe && inInvField(px, pz, 8));
+    // 【fix611·2026-12-02·用户："异族士兵对玩家攻击性太低，走到跟前都不打玩家"】
+    // fix586 要求"没有正在交战的目标才打玩家"，结果战场上只要 70m 内有任何市民/警察，
+    // 玩家就算贴到 2m 也被无视，只会端着枪朝远处的友军开火。
+    // 现在：玩家 22m 内直接抢走目标优先级；22m 外仍沿用"没交战目标才打玩家"的老规则。
+    const _playerTgt = (_pd < 60 && inInvField(px, pz, 8)) && (!_engageFoe || _pd < 22);
     const tgt = _playerTgt ? { x: px, z: pz, player: true } : (_engageFoe ? _foe : null);
     const _defendFlag = q.invMode !== 'attack' && !(typeof PROGRESS !== 'undefined' && PROGRESS && PROGRESS.invLost);
     const _flag = (INV_FLAGS && INV_FLAGS.cityPos) ? INV_FLAGS.cityPos : { x: 0, z: -311 };
@@ -15298,7 +15379,7 @@ function updateInvasion(dt, q) {
       v.attackCd = _melee ? 0.75
         : (v.weaponKey === 'minigun' ? 0.14
         : (v.weaponKey === 'sniper' ? 2.4
-        : (_heavy ? 2.8 : 0.8 + Math.random() * 0.4)));
+        : (_heavy ? 2.8 : 0.7 + Math.random() * 0.35)));   // 【fix611】0.8~1.2 → 0.7~1.05，火力更连贯
       v.punchAnim = 1;   // 开火/挥砍瞬间触发后坐力/挥械动画
       const _dmg = _melee
         ? ((_closeFight && !_meleeByWeapon) ? 22
@@ -18441,6 +18522,8 @@ function hurtPlayer(n, byCop, fromUnit) {
   spawnBurst(hx, hz, 0xcc1111, 6);   // 血花溅出（在玩家实际位置）
   if (player.hp <= 0) {
     killedByCop = !!byCop;
+    // 【fix611】战损比：玩家阵亡也算守方损失，但只算外敌造成的死亡（友军误伤/摔死不算）。
+    if (invWarKilledByFoe(person)) { INV_WAR_SCORE.foe++; person._invKiller = null; }
     // 【fix68】用户要求：『执行任务的时候死了一次还能执行任务，如果死了就代表任务失败』
     try {
       const _aq = QUESTS.find(v => v.state === 'active');
@@ -25037,6 +25120,15 @@ function updateHospitalPacks(dt) {
 }
 function killResident(r, by) {
   r.alive = false; r.respawn = 6;
+  // 【fix611】战损比：外敌死 = 守方 +1；守方死且 4 秒内被外敌打过 = 外敌 +1。
+  // _warDefCounted 防止同一次死亡被重复结算（击杀配额 invasionKilled 也用同样的去重思路）。
+  if (invasionActive) {
+    if (r.isInvader) {
+      if (!r._warDefCounted && !(by && by.isInvader)) { r._warDefCounted = true; INV_WAR_SCORE.def++; }
+    } else if (invWarKilledByFoe(r)) {
+      INV_WAR_SCORE.foe++; r._invKiller = null;
+    }
+  }
   // 【fix523】爆炸/撞车直接击杀基地守卫不走 damageResident，这里补一次全员警报；
   // 普通枪伤/近战会先在 damageResident 触发，重复调用只是续时间，不会多弹提示。
   if (r.isBaseGuard && by !== 'npc' && by !== 'cop' && by !== 'stealth') {
@@ -25073,6 +25165,8 @@ function killResident(r, by) {
 }
 function killCop(c, by) {
   c.alive = false; c.respawn = 6; c.group.rotation.x = Math.PI / 2;
+  // 【fix611】战损比：城管/支援警察被外敌打死也算守方阵亡。
+  if (invasionActive && invWarKilledByFoe(c)) { INV_WAR_SCORE.foe++; c._invKiller = null; }
   // 【fix507】击杀累计：城管也算（屠龙少年要求含城管）；排除 NPC/警察执法来源
   if (by !== 'npc' && by !== 'cop') achCount('kills', 1);
   spawnBurst(c.x, c.z, 0xff5533, 12);
@@ -25717,7 +25811,6 @@ window.__colStats = function () {
   return { total: buildings.length, ground: ground, tallGround: tallGround, floating: floating, maxTop: Math.round(maxTop) };
 };
 window.__fxCar = function () { try { const c = cars.find(v => !v.exploded); if (!c) return 'no car'; explodeCar(c); return 'ok @' + Math.round(c.x) + ',' + Math.round(c.z); } catch (e) { return String(e); } };
-
 // 【2026-11-30·fix599·用户："万花筒打在敌方坦克上怎么不显示掉耐久，它真的有那些子弹的真实伤害么；
 //   战争结束后试了背包里的，打守卫没有伤害"】
 // 根因：fix588 的万花筒只扫描 INVADERS 并只调用 damageResident，所以：
@@ -25725,10 +25818,10 @@ window.__fxCar = function () { try { const c = cars.find(v => !v.exploded); if (
 //   · 战争结束后 INVADERS 已清空 → 打守卫/警察/路人完全没伤害。
 // 修复：抽出统一命中扫描 + 范围结算，覆盖 residents/cops/cars/traffic/policeCars。
 function inv588MagicDmgMul() {
-  // 【2026-11-30·fix605·用户："城市里见人秒杀，战场上隔一条战壕就杀不了人，走近也没那么厉害"】
-  // 城市路人 HP 40~70，外敌 130/200，同一套伤害在战场自然显得无力。
-  // 入侵期间给万花筒 1.8 倍对敌伤害，保持城市手感不变，战场也能打出压制力。
-  return invasionActive ? 1.8 : 1;
+  // 【2026-12-02·fix611·用户："取消这个万花筒对异族士兵 1.8 倍的伤害"】
+  // fix605 为了 battlefield 手感加了 invasionActive ? 1.8 : 1；现在按用户要求回退成 1，
+  // 战场上万花筒和城市里打人用同一套伤害。命中链路（fix606 的枪口→瞄准点斜率）保留不变。
+  return 1;
 }
 function inv588MagicHitScan(px, pz, dx, dz, range, muzzleY, slope) {
   const my = (typeof muzzleY === 'number') ? muzzleY : 1.35;
@@ -29178,8 +29271,20 @@ function drawBattlefieldMap(c, X, Z, limit) {
   }
   // 旗：己方阵地（失守就画成恶魔旗）+ 敌方集结地
   const lost = !!(typeof PROGRESS !== 'undefined' && PROGRESS.invLost);
-  const flagAt = (fx, fz, color) => {
-    const mx = X(fx), mz = Z(fz), h = limit ? 9 : 15;
+  // 【fix611·2026-12-02·用户："在地图中标注好恶魔旗实时的位置，不然老是不知不觉阵地就没了"】
+  // 原来这里写死 (-40,-442)，但开战后恶魔旗由"最前排外敌"扛着一路南下，
+  // 地图上的红点还留在敌营，玩家盯着旧位置守，旗手已经摸到铁丝网了。现在读
+  // INV_FLAGS.demon.group.position（updateBattleFlags 每帧跟着旗手更新），并加脉冲光环+文字。
+  const flagAt = (fx, fz, color, hot) => {
+    const mx = X(fx), mz = Z(fz), h = limit ? (hot ? 13 : 9) : (hot ? 21 : 15);
+    if (hot) {
+      const bp = 0.5 + 0.5 * Math.sin(performance.now() / 380);
+      c.fillStyle = 'rgba(255,56,32,' + (0.16 + bp * 0.18).toFixed(3) + ')';
+      c.beginPath(); c.arc(mx, mz, limit ? 11 : 18, 0, 7); c.fill();
+      c.strokeStyle = 'rgba(255,120,70,' + (0.55 + bp * 0.4).toFixed(3) + ')';
+      c.lineWidth = limit ? 1.5 : 2;
+      c.beginPath(); c.arc(mx, mz, limit ? 8 : 13, 0, 7); c.stroke();
+    }
     c.strokeStyle = 'rgba(20,20,20,0.95)'; c.lineWidth = 2;
     c.beginPath(); c.moveTo(mx, mz); c.lineTo(mx, mz - h); c.stroke();
     c.fillStyle = color;
@@ -29189,11 +29294,29 @@ function drawBattlefieldMap(c, X, Z, limit) {
     c.lineTo(mx, mz - h * 0.26);
     c.closePath(); c.fill();
     c.strokeStyle = 'rgba(0,0,0,0.8)'; c.lineWidth = 1; c.stroke();
+    if (hot) {
+      const _pa = c.textAlign;
+      c.font = (limit ? 'bold 9px' : 'bold 12px') + ' sans-serif';
+      c.textAlign = 'center';
+      const ly = mz + (limit ? 13 : 19);
+      c.fillStyle = 'rgba(0,0,0,0.85)'; c.fillText('恶魔旗', mx + 1, ly + 1);
+      c.fillStyle = '#ff9a80'; c.fillText('恶魔旗', mx, ly);
+      c.textAlign = _pa;
+    }
   };
   flagAt(typeof INV_FLAGS !== 'undefined' && INV_FLAGS.cityPos ? INV_FLAGS.cityPos.x : -9.5,
          typeof INV_FLAGS !== 'undefined' && INV_FLAGS.cityPos ? INV_FLAGS.cityPos.z : -311,
          lost ? '#ff3b30' : '#3fe0a0');
-  if (!lost) flagAt(-40, -442, '#ff3b30');
+  if (!lost) {
+    let _dfx = -40, _dfz = -442;
+    try {
+      const _dg = (typeof INV_FLAGS !== 'undefined' && INV_FLAGS.demon) ? INV_FLAGS.demon.group : null;
+      if (_dg && _dg.position && isFinite(_dg.position.x) && isFinite(_dg.position.z)) {
+        _dfx = _dg.position.x; _dfz = _dg.position.z;
+      }
+    } catch (e) {}
+    flagAt(_dfx, _dfz, '#ff3b30', true);
+  }
   // 开战期间：外敌红点（这是防守战最需要的战场信息）
   if (typeof invasionActive !== 'undefined' && invasionActive && typeof INVADERS !== 'undefined') {
     c.fillStyle = '#ff2b2b';
@@ -41151,6 +41274,7 @@ const frameLoop = () => {
   renderer.render(scene, camera);
   updateDebugHud();
   updateRaceCdHud();
+  updateInvWarScore();   // 【fix611】入侵战损比
   // 商店预览用独立的 renderer + 自己的 rAF，主循环不碰它（省 GPU，也避免软件渲染变卡）
   if (shopView.loop && shopView.model) shopViewStart();
 };
@@ -41181,6 +41305,18 @@ function updateDebugHud() {
     '\n可见城管 ' + visCop + '/' + cops.length +
     '\n车流 ' + (traffic ? traffic.length : 0) + ' 城管车 ' + (policeCars ? policeCars.length : 0) +
     '\n分辨率 ' + Math.round(renderer.getPixelRatio() * innerWidth) + 'x' + Math.round(renderer.getPixelRatio() * innerHeight);
+}
+// 【fix611】入侵战损比 HUD：开战时显示，只在数字变化时改 DOM，避免每帧重建。
+function updateInvWarScore() {
+  const el = document.getElementById('invWarScore');
+  if (!el) return;
+  const on = !!invasionActive;
+  if (el._invOn !== on) { el.style.display = on ? 'block' : 'none'; el._invOn = on; }
+  if (!on) return;
+  const html = '⚔ 战损比' +
+    '<span class="ws-sep">异族击杀我方</span><span class="ws-foe">' + INV_WAR_SCORE.foe + '</span>' +
+    '<span class="ws-sep">:</span><span class="ws-def">' + INV_WAR_SCORE.def + '</span><span class="ws-sep">我方击杀异族</span>';
+  if (el._invHtml !== html) { el.innerHTML = html; el._invHtml = html; }
 }
 // 赛车任务：上车开跑后，顶部显示比赛剩余时间倒计时；完成/失败/下车即自动消失
 function updateRaceCdHud() {
