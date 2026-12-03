@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix623-sensitivity">
+<meta name="cf-build" content="20261204-fix624-perf-hud-offset">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -41623,13 +41623,22 @@ const frameLoop = () => {
 // ===== 调试 HUD（URL 加 ?debug=1，或设置里打开「显示性能数据」才显示：FPS/渲染调用/三角形/可见人数）=====
 // 【fix622·2026-12-04·用户："在设置里边加一个显示这种数据的按钮"】根因：原来只有 URL 参数能开这层数据，
 // 玩家进游戏后无法自行开启；修复：把 PROGRESS.showPerf 纳入显示条件，保留 ?debug=1 的老入口。
+// 【fix624·2026-12-04·用户："这个数据稍微往下移或者字再小一点，不要遮住小地图"】根因：浮层固定 top:8px，
+// 正好压在左上角小地图上；修复：按小地图实际底边动态下移 8px，并把字号/内边距收小一点。
 let _dbgHud = null, _dbgLast = 0, _dbgFrames = 0, _dbgFps = 0;
 function updateDebugHud() {
   if (!PROGRESS.showPerf && !/[?&]debug(=|&|$)/.test(location.search)) { if (_dbgHud) _dbgHud.style.display = 'none'; return; }
   if (!_dbgHud) {
     _dbgHud = document.createElement('div');
-    _dbgHud.style.cssText = 'position:fixed;top:8px;left:8px;z-index:99999;color:#0f0;font:12px/1.6 monospace;background:rgba(0,0,0,.6);padding:6px 9px;border-radius:5px;pointer-events:none;white-space:pre;';
+    _dbgHud.style.cssText = 'position:fixed;top:130px;left:8px;z-index:99999;color:#0f0;font:11px/1.45 monospace;background:rgba(0,0,0,.6);padding:5px 8px;border-radius:5px;pointer-events:none;white-space:pre;';
     document.body.appendChild(_dbgHud);
+  }
+  // 小地图位置可被玩家自定义，按它的实际底边避让；同时夹在视口内，避免跑到屏幕外。
+  const _mmEl = document.getElementById('minimap');
+  if (_mmEl) {
+    const _r = _mmEl.getBoundingClientRect();
+    const _top = Math.min(Math.max(8, Math.ceil(_r.bottom + 8)), Math.max(8, innerHeight - 120));
+    if (_dbgHud._mmTop !== _top) { _dbgHud.style.top = _top + 'px'; _dbgHud._mmTop = _top; }
   }
   _dbgHud.style.display = 'block';
   _dbgFrames++;
