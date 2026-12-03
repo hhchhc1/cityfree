@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261203-fix616-heli-hit-feedback">
+<meta name="cf-build" content="20261203-fix617-soccer-grapple-magic-ach">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -11040,6 +11040,8 @@ function makeDirArrow() {
 
 function soccerBegin() {
   const P = SOC.P;
+  // 【fix617】开赛瞬间若还挂着钩爪，先松开落地再开球，避免人还在半空/墙上被球赛逻辑接管。
+  try { if (grapple) releaseGrapple(); } catch (e) {}
   SOC.players = [];
   // 【2026-10-16】每次开赛**随机**决定玩家是蓝方还是红方（用户要求）
   SOC.playerTeam = Math.random() < 0.5 ? 1 : 2;
@@ -14805,6 +14807,8 @@ function cf595TryAssemble() {
   if (CF595_MAGIC.owned || invCount('magicshard') < 925) return false;
   invAdd('magicshard', -925);
   CF595_MAGIC.owned = true;
+  // 【fix617】首次兑换成功即解锁「房主有神器」；achUnlock 幂等，重复兑换不会重发奖励。
+  try { achUnlock('magicOwner'); } catch (e) {}
   if (ownedWeapons.indexOf('magic') < 0) ownedWeapons.push('magic');
   try { equipWeapon('magic'); } catch (e) {}
   try { floatText('万花筒已凑齐！', '#ff57ff'); } catch (e) {}
@@ -18035,7 +18039,7 @@ function addGold(n) { gold += n; }
 
 // ============================================================================
 // 【fix507】成就系统（用户 2026-11-16 要求）
-// 点左上角小地图 → 地图底栏新增「🏆 成就」→ 全屏面板列出 20 个小成就。
+// 点左上角小地图 → 地图底栏新增「🏆 成就」→ 全屏面板列出 24 个小成就（fix617 新增「房主有神器」）。
 // 设计要点：
 //  ① 全部用 var / function（本项目硬性约定），全局 ACHY 走存档持久化。
 //  ② achHit(id) 幂等：done[id] 为真就绝不重复发奖/弹屏。
@@ -18066,7 +18070,9 @@ var ACH_DEFS = [
   { id:'perfect',     name:'完美身躯',        desc:'人物属性全部加满',                   gold:5000, xp:1200 },
   { id:'grapple1000', name:'我离不掉你了',    desc:'累计使用钩爪 1000 次',               gold:5000, xp:1200 },
   { id:'publicEnemy', name:'城市公敌',        desc:'第一次激起民愤（五星时打爆军方直升机与坦克）', gold:2500, xp:600 },
-  { id:'invasionHero',name:'护城英雄',        desc:'第一次联合市民、警察与军方击退外族入侵',       gold:3000, xp:800 }
+  { id:'invasionHero',name:'护城英雄',        desc:'第一次联合市民、警察与军方击退外族入侵',       gold:3000, xp:800 },
+  // 【fix617·2026-12-03·用户："加一个成就，第一次兑换完万花筒之后，成就名称是 房主有神器"】
+  { id:'magicOwner',  name:'房主有神器',      desc:'第一次用 925 个碎片兑换奇袭万花筒（永久）',   gold:3000, xp:800 }
 ];
 // 运行时状态（存档字段 achv）：done=已达成；count=累计计数（击杀/图鉴）；tpFree=免费传送卷库存
 var ACHY = { done:{}, count:{ kills:0, folk:0, grapples:0 }, folkSeen:{}, tpFree:{ tpcity:0, tpisland:0, tpairport:0 } };
@@ -19797,6 +19803,10 @@ function grappleTarget() {
 }
 function fireGrapple() {
   if (state !== 'walk' || grapple) return;
+  // 【fix617·2026-12-03·用户："把踢足球赛时也禁用钩爪"】
+  // 足球模式原来只靠 CSS 藏掉 #grappleBtn，F 键/自定义按键仍能触发钩爪，
+  // 一钩就把人从球场拽出去、比赛判定全乱。这里从入口统一拦：比赛期间不扣体力、不生成绳索。
+  if (typeof SOC !== 'undefined' && SOC && SOC.active) { setHint('足球比赛中不能使用钩爪'); return; }
   const HOOK_COST = 15;
   if (player.stamina < HOOK_COST) { setHint('体力不足，无法使用钩爪'); return; }
   player.stamina = Math.max(0, player.stamina - HOOK_COST);
