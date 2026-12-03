@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261203-fix620-battle-support-flags">
+<meta name="cf-build" content="20261204-fix621-remove-hurt-flash">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -18540,7 +18540,6 @@ function startDeathCam() {
   //   把倒地的完整人物挡住了。这里主动收起视图模型，并把近裁剪面恢复成第三人称的 0.5。
   //   person 下面已经被设回可见并摆成倒地姿态，死亡镜头就和第三人称一致了。
   try { if (fpViewRig) fpViewRig.visible = false; } catch (e) {}
-  try { updatePlayerBodyFlash(999); } catch (e) {}   // 【fix616】死亡镜头前先还原受伤闪红
   try { if (Math.abs(camera.near - 0.5) > 1e-4) { camera.near = 0.5; camera.updateProjectionMatrix(); } } catch (e) {}
   // 让身体真的"倒下"：整个人绕 X 轴放平、贴着地面，镜头才看得出死亡状态
   try {
@@ -18554,39 +18553,9 @@ function startDeathCam() {
 // 根因有两层：① hurtPlayer 的血花 spawnBurst 没传 y，永远落在 terrainHeight+0.9 的地面；
 //   玩家站楼顶/高台时红色粒子全被楼板挡住，视觉上就是"打中了却没红"。
 //   ② 直升机链炮单发只有 1 点伤害，在几千~几万血上限下血条几乎不动。
-// 这里补：血花绑到玩家真实脚底高度、人物模型短暂闪红、链炮单发 1→2。
-var _playerHurtFlashT = 0;
-function flashPlayerBody() {
-  try {
-    if (typeof person === 'undefined' || !person || !person.traverse) return;
-    person.traverse(function (o) {
-      if (!o.isMesh || !o.material || Array.isArray(o.material) || !o.material.emissive) return;
-      const u = o.material.userData;
-      if (u && u._hurtFlash) return;
-      if (!u) o.material.userData = {};
-      o.material.userData._hurtFlash = { color: o.material.emissive.getHex(), intensity: o.material.emissiveIntensity };
-      o.material.emissive.setHex(0xff2211);
-      o.material.emissiveIntensity = 0.85;
-    });
-    _playerHurtFlashT = 0.2;
-  } catch (e) {}
-}
-function updatePlayerBodyFlash(dt) {
-  if (_playerHurtFlashT <= 0) return;
-  _playerHurtFlashT -= dt;
-  if (_playerHurtFlashT > 0) return;
-  try {
-    if (typeof person !== 'undefined' && person && person.traverse) {
-      person.traverse(function (o) {
-        if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
-        const s = o.material.userData && o.material.userData._hurtFlash;
-        if (!s) return;
-        if (o.material.emissive) { o.material.emissive.setHex(s.color); o.material.emissiveIntensity = s.intensity; }
-        o.material.userData._hurtFlash = null;
-      });
-    }
-  } catch (e) {}
-}
+// 这里补：血花绑到玩家真实脚底高度、链炮单发 1→2。
+// 【fix621·2026-12-04·用户："去除受到伤害全身变红的逻辑"】fix616 的人物整体 emissive 闪红已删除，
+// 受击只保留血花 + 掉血，不再把整个人物染红。
 function hurtPlayer(n, byCop, fromUnit) {
   // 【fix580】入侵期间友军（城管/基地守卫/军方支援/市民义勇）不得伤害玩家。
   // byCop 也是友军标志（警棍、军方直升机/坦克的 byCop=true 都走这里），一并挡掉。
@@ -18614,7 +18583,6 @@ function hurtPlayer(n, byCop, fromUnit) {
   player.hp = Math.max(0, player.hp - dmg);
   regenCd = 3;   // 受伤后延迟几秒再开始回血
   sfx('hurt');
-  flashPlayerBody();   // 【fix616】人物模型立刻闪红，楼顶/车里都能看见
   const hx = (state === 'drive' && currentCar) ? currentCar.x : person.position.x;
   const hz = (state === 'drive' && currentCar) ? currentCar.z : person.position.z;
   // 【fix616】血花必须发生在玩家真实高度，不能默认贴地：站在楼顶时地面血花会被楼板完全挡住。
@@ -31797,7 +31765,6 @@ function update(dt) {
   if (kickCooldown > 0) kickCooldown -= dt;
   // 【fix589】商店/成就强化包的 60 秒倒计时：全局推进，不依赖入侵任务在不在跑
   try { cf589TickBuffs(dt); } catch (e) {}
-  try { updatePlayerBodyFlash(dt); } catch (e) {}   // 【fix616】0.2 秒后还原人物闪红
   // 生命值：受伤后延迟几秒自动回血（步行和驾驶都回血）
   if (regenCd > 0) regenCd -= dt;
   else if (player.hp < player.maxHp) player.hp = Math.min(player.maxHp, player.hp + player.hpRegen * dt);
