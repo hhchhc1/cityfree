@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261203-fix618-rage-hint-reason">
+<meta name="cf-build" content="20261203-fix620-battle-support-flags">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -7876,12 +7876,9 @@ var AIRLINER = null;
       const crater = new THREE.Mesh(new THREE.CircleGeometry(r, 16), earth);
       crater.rotation.x = -Math.PI / 2; crater.position.set(cx, y + 0.06, cz); scene.add(crater);
     }
-    for (const [fx, fz] of [[-18, -322], [42, -322]]) {
-      const y = gy(fx, fz);
-      putB(boxG(0.12, 6, 0.12), steel, fx, y + 3, fz);
-      putB(boxG(2.2, 1.3, 0.08), red, fx + 1.1, y + 5.1, fz);
-      solid(fx, fz, 0.4, 0.4, y, 6);
-    }
+    // 【fix620·2026-12-03·用户："我说了，把这个毫无意义的小红旗删了"】
+    // 这里原来在阵地南沿插了两面 2.2×1.3 的纯红旗（-18,-322 / 42,-322），
+    // 既没有标识作用，又和城市旗/恶魔旗撞色。连同旗杆碰撞一起移除，避免再被截图点名。
 
     // ================= 【fix576b】阵地战细节 =================
     // 用户："战场做的更像一点吧，像一种阵地战一样细腻一点。建模精美一点。"
@@ -8416,10 +8413,11 @@ function makeBattleFlag(kind, x, z, poleH, opts) {
   const _flagTex = cfFlagTexture(kind);
   const clothMat = new THREE.MeshLambertMaterial({
     map: _flagTex, side: THREE.DoubleSide, transparent: true, alphaTest: 0.02,
-    // 【fix599】两面旗都自发光；【fix611】恶魔旗 1.15 → 1.75，夜里几百米外也能认出来。
+    // 【fix599】两面旗都自发光；【fix611】恶魔旗 1.15 → 1.75；
+    // 【fix620】用户要求双方旗子再加亮：城市旗 0.60→1.15，恶魔旗 1.75→2.20。
     emissive: new THREE.Color(0xffffff),
     emissiveMap: _flagTex,
-    emissiveIntensity: (kind === 'demon' ? 1.75 : 0.60)
+    emissiveIntensity: (kind === 'demon' ? 2.20 : 1.15)
   });
   const cloth = new THREE.Mesh(clothGeo, clothMat);
   cloth.position.set(0.1, poleH - clothH / 2 - 0.15, 0);
@@ -8433,16 +8431,17 @@ function makeBattleFlag(kind, x, z, poleH, opts) {
       color: 0xff3820, transparent: true, opacity: 0.72, depthWrite: false,
       side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false
     });
-    const ring1 = new THREE.Mesh(new THREE.RingGeometry(4.6, 5.6, 40), ringMat);
+    // 【fix620】旗子放大后信标同步放大，远处更容易锁定恶魔旗位置。
+    const ring1 = new THREE.Mesh(new THREE.RingGeometry(5.8, 7.0, 44), ringMat);
     ring1.rotation.x = -Math.PI / 2; ring1.position.y = 0.12; beacon.add(ring1);
-    const ring2 = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.8, 32), ringMat.clone());
+    const ring2 = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.6, 36), ringMat.clone());
     ring2.rotation.x = -Math.PI / 2; ring2.position.y = 0.14; beacon.add(ring2);
     const beamMat = new THREE.MeshBasicMaterial({
-      color: 0xff5530, transparent: true, opacity: 0.13, depthWrite: false,
+      color: 0xff5530, transparent: true, opacity: 0.16, depthWrite: false,
       side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false
     });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 4.2, poleH + 4, 20, 1, true), beamMat);
-    beam.position.y = (poleH + 4) / 2; beacon.add(beam);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 5.2, poleH + 6, 20, 1, true), beamMat);
+    beam.position.y = (poleH + 6) / 2; beacon.add(beam);
     g.add(beacon);
     beacon.userData = { ring1, ring2, ringMat, ring2Mat: ring2.material, beamMat, t: 0 };
   }
@@ -8492,12 +8491,13 @@ function makeInvFlagGuardGlow(x, z) {
     color: 0x54d6ff, transparent: true, opacity: 0.10,
     depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false
   });
-  const ring1 = new THREE.Mesh(new THREE.RingGeometry(5.2, 6.0, 40), ringMat);
+  // 【fix620】城市旗放大后，防守高亮同步放大，远处也能一眼看到旗位。
+  const ring1 = new THREE.Mesh(new THREE.RingGeometry(6.4, 7.4, 44), ringMat);
   ring1.rotation.x = -Math.PI / 2; ring1.position.y = 0.10; g.add(ring1);
-  const ring2 = new THREE.Mesh(new THREE.RingGeometry(2.0, 2.5, 32), ringMat.clone());
+  const ring2 = new THREE.Mesh(new THREE.RingGeometry(2.6, 3.2, 36), ringMat.clone());
   ring2.rotation.x = -Math.PI / 2; ring2.position.y = 0.12; g.add(ring2);
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 3.2, 14, 20, 1, true), beamMat);
-  beam.position.y = 7.0; g.add(beam);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 4.0, 18, 20, 1, true), beamMat);
+  beam.position.y = 9.0; g.add(beam);
   g.visible = false;
   scene.add(g); registerDynamicObject(g);
   return { group: g, ring1: ring1, ring2: ring2, ringMat: ringMat, ring2Mat: ring2.material, beamMat: beamMat, t: 0 };
@@ -8507,9 +8507,12 @@ function makeInvFlagGuardGlow(x, z) {
   try {
     // 【fix599】城市旗 5.6→8.0m，恶魔旗 7.4→10.2m；旗面同步放大到 4.0×2.4m。
     // 【fix611】恶魔旗再单独放大：杆 10.2→13.5m、旗面 4.0×2.4→5.6×3.2m。
-    INV_FLAGS.city = makeBattleFlag('city', INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z, 8.0);
-    INV_FLAGS.demon = makeBattleFlag('demon', INV_FLAGS.demonHome.x, INV_FLAGS.demonHome.z, 13.5,
-      { clothW: 5.6, clothH: 3.2 });
+    // 【fix620】用户："把我方和敌方的旗子放大加高加亮" ——
+    // 城市旗杆 8.0→11.5m / 旗面 6.4×3.8m；恶魔旗杆 13.5→17.0m / 旗面 7.6×4.6m。
+    INV_FLAGS.city = makeBattleFlag('city', INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z, 11.5,
+      { clothW: 6.4, clothH: 3.8 });
+    INV_FLAGS.demon = makeBattleFlag('demon', INV_FLAGS.demonHome.x, INV_FLAGS.demonHome.z, 17.0,
+      { clothW: 7.6, clothH: 4.6 });
     INV_FLAGS.demon.group.rotation.y = Math.PI;
     // 【fix580】旗位高亮：开战后提醒玩家「这里失守就输」
     INV_FLAGS.guardGlow = makeInvFlagGuardGlow(INV_FLAGS.cityPos.x, INV_FLAGS.cityPos.z);
@@ -14297,7 +14300,10 @@ function invDeploySpot(order, px, pz, fallback, force) {
     // （BX0=-190，缺口在 -190+30k），否则整队人顶在沙袋墙上"包抄"变"站桩"。
     const x = invFlankLane(force);
     // 【fix594】侧翼出发往北移到战场侧翼中段（z=-372），离敌后更近，绕行距离缩短一半。
-    return { x: x, z: _attack ? -320 : -372, side: Math.sign(x), flank: true, lane: 'flank', reach: 300 };
+    // 【fix620】用户："全弄成侧翼包抄，结果市民根本没有出现警车警察也没有" ——
+    // z=-372 已经深入战场，玩家在旗区(z≈-311)根本看不到友军出发。改回 -330：
+    // 三支侧翼部队从己方前沿两侧清楚可见地沿边路往北插，再走 invFlankWaypoint 绕到敌后。
+    return { x: x, z: _attack ? -310 : -330, side: Math.sign(x), flank: true, lane: 'flank', reach: 300 };
   }
   // 【fix594】"留守市中心"真的守在城市旗一线（z≈-311），不再往前顶到战壕；
   // 作战半径压到 70m：只打逼近阵地的敌人，不会追着外敌满战场跑。
@@ -15077,6 +15083,7 @@ function spawnInvasionForce(q) {
     const sz = -244 - Math.random() * 28;
     pc.x = sx; pc.z = sz; pc.angle = Math.PI; pc.speed = 16;
     pc._invPoliceCar = true; pc.retire = false; pc.dispatched = false; pc.dispatchT = 0;
+    pc._invDriveT = 0;   // 【fix620】驶入计时从 0 开始，18 秒还没到阵位就强制停车下人
     pc._invGoalX = cp.x; pc._invGoalZ = cp.z;   // 战场阵位 = 驶入目标点
     pc.group.position.set(sx, terrainHeight(sx, sz), sz);
     pc.group.rotation.y = Math.PI;
@@ -17162,7 +17169,10 @@ function makeCopRoomForCar(pc, need) {
     if (idx >= 0) cops.splice(idx, 1);
     try { if (c.group && c.group.parent) c.group.parent.remove(c.group); } catch (e) {}
   }
-  return cops.length + need <= 24;
+  // 【fix619】六星满编时军事基地还会叠着基地守卫的警匪交火，普通 24 人上限容易再次卡死下车。
+  // 【fix620】基地场景再放宽到 36：极端情况下（23 个徒步 + 驻点 + 多辆警车）也一定腾得出位置。
+  const cap = (inMilitaryBase(pc.x, pc.z) || inMilitaryBase(playerWorldX(), playerWorldZ())) ? 36 : 24;
+  return cops.length + need <= cap;
 }
 function nearestRoadLine(v) {
   let r = roads[0];
@@ -22802,6 +22812,25 @@ function armorDurText(v) {
 function isBicycle(v) {
   return !!(v && (v.carKey === 'bike' || v.carKey === 'bicycle' || v.saveKind === 'bicycle'));
 }
+// 【fix620·2026-12-03·用户："这个时候玩家不能对警车还有军方飞机坦克造成伤害"】
+// 入侵战场里警车/军方直升机/军方坦克是来助阵的友军；玩家子弹、火箭、坦克炮、踢击
+// 都不该再把它们打爆。这里只保护"友军载具"，玩家自己开的车（v===currentCar）不在此列。
+var _friendlyHitHintT = 0;
+function invFriendlyVehicle(v) {
+  if (!invasionActive || !v) return false;
+  if (v === currentCar) return false;
+  // 所有警车（战场增援 _invPoliceCar、警局门口 isParkedCop、普通通缉警车 _isCop）都算友军。
+  if (v._invPoliceCar || v.isParkedCop || v._isCop) return true;
+  if (typeof milHeli !== 'undefined' && v === milHeli) return true;
+  if (typeof milTank !== 'undefined' && v === milTank) return true;
+  return false;
+}
+function invFriendlyHitHint() {
+  const now = performance.now();
+  if (now - _friendlyHitHintT < 2000) return;
+  _friendlyHitHintT = now;
+  try { setHint('这是友军载具，不能攻击'); } catch (e) {}
+}
 function damageCar(v, n, showText) {
   if (v.exploded) return;
   if (isBicycle(v)) return;   // 自行车没有耐久：不损耗、不冒烟、不爆炸
@@ -25760,6 +25789,8 @@ function kickTarget() {
   if (player.stamina < KICK_COST) { setHint('体力不足，无法踢飞'); return; }
   const t = nearestKickable();
   if (!t) return;
+  // 【fix620】战场友军警车/军方载具不能被玩家踢飞或踢掉耐久。
+  if (t.kind === 'car' && invFriendlyVehicle(t.o)) { invFriendlyHitHint(); return; }
   kickCooldown = 0.6;   // 防止连踢卡死
   player.stamina = Math.max(0, player.stamina - KICK_COST);
   const px = person.position.x, pz = person.position.z;
@@ -25964,6 +25995,8 @@ window.alertBaseGuards = alertBaseGuards;
 // 已经在打玩家的警卫不会被抢走目标（玩家优先级更高）。
 function alertBaseGuardsVs(who, sec) {
   if (!who || !who.alive) return 0;
+  // 【fix619】刚从警车下来、还在免仇恨期的城管不触发基地警报（fix551 仍然管正常交火的城管）。
+  if (who._baseTruceUntil && performance.now() < who._baseTruceUntil) return 0;
   const now = performance.now();
   const until = now + (sec || 30) * 1000;
   let n = 0;
@@ -26466,6 +26499,12 @@ function shoot(w, count) {
   const stealthKill = (typeof scoping !== 'undefined') && scoping && currentWeapon === 'sniper';
   const hitBy = stealthKill ? 'stealth' : 'gun';
   const applyBulletHit = (hit, dmg) => {
+    // 【fix620】战场友军载具（警车 / 军方直升机 / 军方坦克）不吃玩家子弹。
+    if (hit.o && invFriendlyVehicle(hit.o)) {
+      try { const _fy = (hit.o.group && hit.o.group.position) ? hit.o.group.position.y + 1 : undefined; spawnBurst(hit.o.x, hit.o.z, 0x8fd6ff, 2, _fy); } catch (e) {}
+      invFriendlyHitHint();
+      return;
+    }
     if (hit.k === 'r') damageResident(hit.o, dmg, hitBy);
     else if (hit.k === 'c') hitCop(hit.o, dmg, hitBy);
     // 命中车：掉耐久 + 点燃。
@@ -26862,6 +26901,8 @@ if ((v.shootCd || 0) > 0) return;
     const inBlastV = o => Math.abs(terrainHeight(o.x, o.z) + 0.9 - tankBlastY) <= RY;
     const blastVeh = (t) => {
       if (!t || t.exploded || t === v) return;
+      // 【fix620】玩家开坦克轰友军警车/军方载具：不炸、不扣耐久。
+      if (v === currentCar && invFriendlyVehicle(t)) return;
       const d = Math.hypot(t.x - hx, t.z - hz);
       if (d >= R || !inBlastV(t)) return;
       if (t.isTank || t.isHelicopter) {
@@ -26910,6 +26951,8 @@ function nearestCop(x, z) {
   let best = null, bd = 1e9;
   for (const c of cops) {
     if (!c.alive || c.down) continue;
+    // 【fix619】军事基地刚下车的城管有 5 秒免仇恨期，让守卫别第一时间把人打倒导致"看不到城管"。
+    if (c._baseTruceUntil && performance.now() < c._baseTruceUntil) continue;
     const d = Math.hypot(c.x - x, c.z - z);
     if (d < bd) { bd = d; best = c; }
   }
@@ -28373,14 +28416,18 @@ function updatePoliceCar(pc, dt) {
       pc._invStuckT = _moved < 0.02 ? (pc._invStuckT || 0) + dt : 0;
     }
     pc._invLastX = pc.x; pc._invLastZ = pc.z;
+    pc._invDriveT = (pc._invDriveT || 0) + dt;   // 【fix620】驶入计时，防被地形卡住后永远不下车
   }
   if (invasionActive && invTgt && !pc.dispatched && !pc._invDropped) {
     // 【fix610】开到自己阵位 20m 内就算"抵达战场"，停车下人；不必非得贴到敌人身上。
     const _atGoal = (pc._invGoalX !== undefined) &&
       Math.hypot(pc._invGoalX - pc.x, pc._invGoalZ - pc.z) <= 20;
-    if (d < 20 || _atGoal || (pc.stuckT || 0) > 3 || (pc._invStuckT || 0) > 2.5) {
+    // 【fix620】用户："警车来了要让城管下车助阵，不是让他们开个车来旅游" ——
+    // 除了到场/卡死，再加 18 秒硬超时：侧翼路线被沙袋/战壕挡住时也一定停车下人。
+    if (d < 20 || _atGoal || (pc.stuckT || 0) > 3 || (pc._invStuckT || 0) > 2.5 || (pc._invDriveT || 0) > 18) {
       pc.dispatched = true; pc.dispatchT = 0.6; pc.doorT = 0.7;
-      pc.stuckT = 0; pc.recoverT = 0; pc._invDropped = true;
+      pc.stuckT = 0; pc.recoverT = 0;
+      // ⚠️ 不在这里置 _invDropped：要等城管真的生成成功后再置，否则人数上限/异常时会永远不再重试。
       sfx('enter');
       try { setHint('警车已抵达战场：警察下车阻击外敌'); } catch (e) {}
     }
@@ -28439,10 +28486,20 @@ function updatePoliceCar(pc, dt) {
           // safeT：刚下车的短暂无敌期，避免下车瞬间就被玩家车辆碾倒
           // 【fix585】入侵期间下车的警察标 isInvPolice 并进 INV_COPS，
           // 让他们和战场上的支援警察一样主动找外敌作战（updateCop 的入侵分支）。
-          const _newCop = { group: g, x: sp.x, z: sp.z, angle: pc.angle, hp: 80, alive: true, fightCd: 0, respawn: 0, down: false, downT: 0, ranged: 'pistol', melee: 'baton', armed: true, ammo: 24, maxAmmo: 24, aggro: false, safeT: 2.5, fromCar: pc, isInvPolice: invasionActive };
+          // 【fix619】军事基地里基地守卫会立刻把开枪的城管当敌人打，原来城管 80 血、2.5 秒
+          // 就被打倒，玩家只看到车停了却看不到人。基地下车时给 180 血 + 5 秒免仇恨期，
+          // 人先站住被看见，之后再正常和守卫交火（fix551 的基地警报机制不受影响）。
+          const atBase = inMilitaryBase(pc.x, pc.z);
+          const _newCop = { group: g, x: sp.x, z: sp.z, angle: pc.angle, hp: atBase ? 180 : 80, alive: true, fightCd: 0, respawn: 0, down: false, downT: 0, ranged: 'pistol', melee: 'baton', armed: true, ammo: 24, maxAmmo: 24, aggro: false, safeT: atBase ? 6 : 2.5, fromCar: pc, isInvPolice: invasionActive };
+          if (atBase) _newCop._baseTruceUntil = performance.now() + 5000;
           cops.push(_newCop);
           if (invasionActive) INV_COPS.push(_newCop);
         }
+        pc._invDropped = true;   // 【fix620】人真的下来了才算完成，避免"车停了但没人"卡死
+        pc._invDriveT = 0;
+      } else {
+        // 【fix620】人数实在腾不出：撤销本次下车状态，下一帧/下一轮继续尝试，别让车永远停着。
+        pc.dispatched = false; pc.dispatchT = 0; pc._invDriveT = 0;
       }
     }
     blink();
@@ -28958,7 +29015,11 @@ function resolveVehicleCollisions() {
       if (dmg >= 1) {
         const oka = carHitCooldown(a, 0.7);
         const okb = both ? carHitCooldown(b, 0.7) : true;
-        if (oka && okb) { damageCar(a, dmg, a === currentCar); if (both) damageCar(b, dmg, b === currentCar); }
+        if (oka && okb) {
+          // 【fix620】玩家车撞友军警车/军方载具：只推挤，不扣对方耐久。
+          if (!(a === currentCar && invFriendlyVehicle(b))) damageCar(a, dmg, a === currentCar);
+          if (both && !(b === currentCar && invFriendlyVehicle(a))) damageCar(b, dmg, b === currentCar);
+        }
       }
     }
   }
