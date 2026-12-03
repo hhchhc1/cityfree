@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261203-fix617-soccer-grapple-magic-ach">
+<meta name="cf-build" content="20261203-fix618-rage-hint-reason">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -17321,13 +17321,15 @@ function rageResetHint(byCar) {
   try { setHint(byCar ? '六星通缉：你撞了人，180 秒平息倒计时重新开始！' : '六星通缉：你又犯事了，180 秒平息倒计时重新开始！'); } catch (e) {}
   try { floatText('六星 · 倒计时重置', '#ff3355'); } catch (e) {}
 }
-function lightCrimeWanted(step, cap, color) {
+function lightCrimeWanted(step, cap, color, byCar) {
   // 【fix575】入侵期间玩家一切行为都不升星（开枪/撞人/击杀外敌/误伤都不算）
   if (invNoWanted()) return false;
-  // 【fix589】六星期间撞人就是"犯错"：轻罪不加星，但要把 180 秒平息倒计时清零重来
+  // 【fix589】六星期间"犯错"：轻罪不加星，但要把 180 秒平息倒计时清零重来。
+  // 【fix618·2026-12-03·用户："不一定是撞了人"】原来这里无条件传 true，开枪也提示"你撞了人"。
+  // 现在由调用方传入真实原因：撞人=true，开枪=false（走通用的"你又犯事了"）。
   if (civilRage && wanted >= 6 - 1e-6) {
     wantedDecay = 0;
-    rageResetHint(true);
+    rageResetHint(!!byCar);
     return false;
   }
   const lim = Math.min(cap, LIGHT_CRIME_CAP);
@@ -17343,7 +17345,7 @@ function lightCrimeWanted(step, cap, color) {
 // 开车撞人：每次压到路人 +0.5 星，最多把星级顶到 2 星
 const RUNOVER_STAR_STEP = 0.5, RUNOVER_STAR_CAP = 2;
 function addRunOverWanted() {
-  lightCrimeWanted(RUNOVER_STAR_STEP, RUNOVER_STAR_CAP, '#ff9d5c');
+  lightCrimeWanted(RUNOVER_STAR_STEP, RUNOVER_STAR_CAP, '#ff9d5c', true);   // 【fix618】撞人才报"你撞了人"
 }
 // 在城市里随意开枪：+0.5 星，但**开枪最多把星级顶到 1 星**（用户要求）。
 // 加 1.2 秒冷却，否则一梭子子弹下来瞬间就顶满了。
@@ -17355,7 +17357,7 @@ function addShootWanted() {
   if (currentWeapon === 'sniper') return;
   const now = performance.now();
   if (now - _shootStarT < 1200) return;        // 1.2 秒内只结算一次
-  if (lightCrimeWanted(SHOOT_STAR_STEP, SHOOT_STAR_CAP, '#ffd35c')) _shootStarT = now;
+  if (lightCrimeWanted(SHOOT_STAR_STEP, SHOOT_STAR_CAP, '#ffd35c', false)) _shootStarT = now;   // 【fix618】开枪不是撞人
 }
 // 击杀加星（阶梯制，重做于 20261012）：
 //   不到 2 星：杀 1 个直接 +1 星
