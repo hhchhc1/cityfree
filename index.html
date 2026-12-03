@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix622-perf-toggle">
+<meta name="cf-build" content="20261204-fix623-sensitivity">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -515,6 +515,9 @@
   #setPanel .set-desc { margin: 0 0 14px; font-size: 13px; line-height: 1.7; color: #b9c4d0; }
   #setPanel .set-desc.set-dim { color: #6b7684; font-size: 12px; }
   #setPanel .set-row { display: flex; gap: 10px; margin-bottom: 14px; }
+  #setPanel .set-range-row { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  #setPanel .set-range { flex: 1; height: 28px; accent-color: #ffd76a; cursor: pointer; }
+  #setPanel .set-range-val { min-width: 56px; text-align: right; color: #ffd76a; font-weight: bold; font-size: 14px; }
   #setPanel .set-gray { background: #546e7a; }
   /* 【2026-10-22·fix39】模式切换 tab（设置面板里选要调整哪个模式的按钮布局） */
   #setPanel #layoutModeRow { flex-wrap: wrap; gap: 7px; }
@@ -962,6 +965,18 @@
         <div class="mode-tab" id="viewFirstBtn">👁 第一人称</div>
       </div>
       <p class="set-desc set-dim">选择会随存档一起保存；第三人称是默认背后的跟随视角。</p>
+    </div>
+    <!-- 【fix623·2026-12-04·用户："设置里边增加一个调灵敏度的选项"】
+         根因：视角拖动和准星拖动的比例写死在 LOOK_SENS / AIM_* 常量里，玩家没法按手感调。
+         修复：设置面板加滑块，统一乘到视角拖动、车辆自由视角、坦克/直升机瞄准和准星拖动上，并存进存档。 -->
+    <div class="set-sec">
+      <h4>🎯 灵敏度</h4>
+      <p class="set-desc">调<b>拖动视角/准星</b>的快慢：手机滑屏幕、电脑右键拖视角、长按攻击键拖准星都会跟着变。数值越大，手指动一点转得越多。</p>
+      <div class="set-range-row">
+        <input class="set-range" id="setLookSens" type="range" min="0.4" max="2" step="0.1" value="1">
+        <span class="set-range-val" id="setLookSensVal">1.0×</span>
+      </div>
+      <p class="set-desc set-dim">默认 1.0×；0.4× 更稳、2.0× 更快。选择会随存档保存。</p>
     </div>
     <!-- 【fix538·2026-11-18·用户："设置里加一个是否开启车辆视角可拖动，默认不开"】 -->
     <div class="set-sec">
@@ -13778,7 +13793,13 @@ const _ropeFrom = new THREE.Vector3(0, 1, 0), _ropeTo = new THREE.Vector3();
 // 【fix567·2026-11-24·用户："手机上画质比较低，枪战的时候会很卡，有时候直接崩溃自动退出"】
 // gfx：画质档位。'auto' = 跟随自动降质（旧行为）；'low'/'mid'/'high' = 玩家手动锁定。
 // 手动锁定后 updateAutoQuality() 不再插手 —— 用户明确选了档位，就不该被系统偷偷改回去。
-const PROGRESS = { tankUnlocked: false, flightPass: false, devMode: false, signTheme: 0, firstPerson: false, vehicleFreeLook: false, motoJump: false, gfx: 'auto', invLost: false, showPerf: false };   // 【fix63】开发者模式要能跨重启记住   // flightPass=永久往返机票（fix47）   // 【fix516】firstPerson=第一人称视角开关   // 【fix538】vehicleFreeLook=开车时能否自由拖动视角（默认关）   // 【fix539】motoJump=摩托车能否按空格跳跃（默认关）   // 【fix567】gfx=画质档位（auto/low/mid/high）   // 【fix576b】invLost=外族入侵时阵地失守（城市旗被恶魔旗换掉，下次打进攻战）   // 【fix622】showPerf=设置里的性能数据浮层开关（默认关）
+const PROGRESS = { tankUnlocked: false, flightPass: false, devMode: false, signTheme: 0, firstPerson: false, vehicleFreeLook: false, motoJump: false, gfx: 'auto', invLost: false, showPerf: false, lookSens: 1 };   // 【fix63】开发者模式要能跨重启记住   // flightPass=永久往返机票（fix47）   // 【fix516】firstPerson=第一人称视角开关   // 【fix538】vehicleFreeLook=开车时能否自由拖动视角（默认关）   // 【fix539】motoJump=摩托车能否按空格跳跃（默认关）   // 【fix567】gfx=画质档位（auto/low/mid/high）   // 【fix576b】invLost=外族入侵时阵地失守（城市旗被恶魔旗换掉，下次打进攻战）   // 【fix622】showPerf=设置里的性能数据浮层开关（默认关）   // 【fix623】lookSens=视角/准星拖动灵敏度倍率（0.4~2，默认 1）
+// 【fix623】视角/准星灵敏度的统一倍率。存档被手改坏时兜底回 1.0，避免拖动直接飞出去。
+function lookSensMul() {
+  const v = Number(PROGRESS.lookSens);
+  if (!isFinite(v) || v <= 0) return 1;
+  return Math.max(0.4, Math.min(2, v));
+}
 // 黑帮大本营固定站岗成员（addBlackHQ 填充；任务二统计剩余人数用）
 const GANG_HQ_GUARDS = [];
 // 黑帮站岗成员的统一制服色（比纯黑亮，保证在深色豪宅/石板上能看清轮廓）
@@ -19353,18 +19374,18 @@ function applyAimDrag(dx, dy) {
     // 炮口朝 (cos,-sin) 偏 —— 正好落在屏幕左边。所以手指右拖必须用**减号**才是"往右瞄"。
     // 【fix532】坦克灵敏度减半：用户"坦克的准星灵敏度太高"，炮塔比手指快一截。
     const _vAimSens = (typeof currentCar !== 'undefined' && currentCar && currentCar.isTank) ? 0.5 : 1;
-    vehAimYaw = THREE.MathUtils.clamp(vehAimYaw - dx * AIM_DRAG_SENS * _vAimSens, -0.85, 0.85);
-    vehAimPitch = THREE.MathUtils.clamp(vehAimPitch - dy * AIM_DRAG_SENS * _vAimSens, VEH_AIM_PITCH_MIN, VEH_AIM_PITCH_MAX);
+    vehAimYaw = THREE.MathUtils.clamp(vehAimYaw - dx * AIM_DRAG_SENS * _vAimSens * lookSensMul(), -0.85, 0.85);
+    vehAimPitch = THREE.MathUtils.clamp(vehAimPitch - dy * AIM_DRAG_SENS * _vAimSens * lookSensMul(), VEH_AIM_PITCH_MIN, VEH_AIM_PITCH_MAX);
   } else if (state === 'walk') {
     // 【2026-10-13】长按开火键拖动 = **直接移动屏幕上的准星光标**（aimCurX/Y）。
     // 不再走 walkAimYaw/walkAimPitch 那套"角度偏移"，因为现在准星是屏幕空间的实体光标，
     // 弹道由它的反投影决定，两者必须共用同一个量，否则又会"准星和弹道对不上"。
     // 同时保留原来的"视角跟随"：手指拖动时镜头也跟着转，手感不变。
     const YAW_VIEW = 0.62;
-    camYaw  -= dx * LOOK_SENS * YAW_VIEW;
-    camPitch = THREE.MathUtils.clamp(camPitch + dy * LOOK_SENS * YAW_VIEW, -0.7, 1.2);
-    aimCurX += dx * AIM_CUR_SENS_DRAG;
-    aimCurY += dy * AIM_CUR_SENS_DRAG;
+    camYaw  -= dx * LOOK_SENS * lookSensMul() * YAW_VIEW;
+    camPitch = THREE.MathUtils.clamp(camPitch + dy * LOOK_SENS * lookSensMul() * YAW_VIEW, -0.7, 1.2);
+    aimCurX += dx * AIM_CUR_SENS_DRAG * lookSensMul();
+    aimCurY += dy * AIM_CUR_SENS_DRAG * lookSensMul();
     clampAimCursor();
   }
 }
@@ -19484,9 +19505,9 @@ addEventListener('touchmove', e => {
       // 【fix538】开关打开时，驾驶中滑动屏幕空白处 = 自由看四周（和步行同手感）。
       // 炮塔/机头瞄准仍然走"长按攻击键拖动"（applyAimDrag），两套手势不冲突。
       if (state === 'drive' && currentCar && PROGRESS.vehicleFreeLook) {
-        vehCamYaw = normAngle(vehCamYaw - (t.clientX - lookLX) * LOOK_SENS);
+        vehCamYaw = normAngle(vehCamYaw - (t.clientX - lookLX) * LOOK_SENS * lookSensMul());
         vehCamPitch = Math.max(VEH_CAM_PITCH_MIN, Math.min(VEH_CAM_PITCH_MAX,
-          vehCamPitch + (t.clientY - lookLY) * LOOK_SENS));
+          vehCamPitch + (t.clientY - lookLY) * LOOK_SENS * lookSensMul()));
       } else if (canVehicleAim()) {
         // 坦克/直升机：滑动 = 转动炮塔/机头去瞄准（上下左右都能动），相机本身不动
         // 【fix532·2026-11-18·用户："手机版直升机按住机枪键左右调整准星是反的"】
@@ -19494,20 +19515,20 @@ addEventListener('touchmove', e => {
         // 屏幕右向量是 (-cos,0,sin)，vehAimYaw 加号会让炮口往屏幕左边偏。这里改回减号。
         // 坦克再乘 0.5：用户反馈"坦克准星灵敏度太高"。
         const _vAimSens = (currentCar && currentCar.isTank) ? 0.5 : 1;
-        vehAimYaw -= (t.clientX - lookLX) * LOOK_SENS * _vAimSens;
+        vehAimYaw -= (t.clientX - lookLX) * LOOK_SENS * lookSensMul() * _vAimSens;
         vehAimYaw = Math.max(-VEH_AIM_YAW_MAX, Math.min(VEH_AIM_YAW_MAX, vehAimYaw));
         vehAimPitch = Math.max(VEH_AIM_PITCH_MIN, Math.min(VEH_AIM_PITCH_MAX,
-          vehAimPitch - (t.clientY - lookLY) * LOOK_SENS * _vAimSens));   // 上滑 = 往上瞄
+          vehAimPitch - (t.clientY - lookLY) * LOOK_SENS * lookSensMul() * _vAimSens));   // 上滑 = 往上瞄
       } else {
-        camYaw -= (t.clientX - lookLX) * LOOK_SENS;          // 左右滑动：水平转视角
-        camPitch = Math.max(-0.7, Math.min(1.2, camPitch + (t.clientY - lookLY) * LOOK_SENS));   // 上下滑动：俯仰（上滑抬头）
+        camYaw -= (t.clientX - lookLX) * LOOK_SENS * lookSensMul();          // 左右滑动：水平转视角
+        camPitch = Math.max(-0.7, Math.min(1.2, camPitch + (t.clientY - lookLY) * LOOK_SENS * lookSensMul()));   // 上下滑动：俯仰（上滑抬头）
         // 【2026-10-13 用户要求】滑动屏幕也要能调准星 → 同向推动准星光标。
         // 这样"滑动转视角"和"长按开火键调准星"两种手势都能移动准星，
         // 且弹道由准星反投影得到，天然"指哪打哪"。
         // 符号：手指向右拖(dx>0) → 准星向右(aimCurX+)；手指向下拖(dy>0) → 准星向下(aimCurY+)。
         if (state === 'walk') {
-          aimCurX += (t.clientX - lookLX) * AIM_CUR_SENS_SLIDE;
-          aimCurY += (t.clientY - lookLY) * AIM_CUR_SENS_SLIDE;
+          aimCurX += (t.clientX - lookLX) * AIM_CUR_SENS_SLIDE * lookSensMul();
+          aimCurY += (t.clientY - lookLY) * AIM_CUR_SENS_SLIDE * lookSensMul();
           clampAimCursor();
         }
       }
@@ -19551,12 +19572,12 @@ addEventListener('mousemove', e => {
   // 【fix538】开车 + 开了"车辆视角可拖动"：改写相对车头的偏移。
   // 不能直接改 camYaw —— 相机每帧都会用 currentCar.angle + vehCamYaw 覆盖它。
   if (state === 'drive' && currentCar && PROGRESS.vehicleFreeLook) {
-    vehCamYaw = normAngle(vehCamYaw + dx * LOOK_SENS);
-    vehCamPitch = THREE.MathUtils.clamp(vehCamPitch + dy * LOOK_SENS, VEH_CAM_PITCH_MIN, VEH_CAM_PITCH_MAX);
+    vehCamYaw = normAngle(vehCamYaw + dx * LOOK_SENS * lookSensMul());
+    vehCamPitch = THREE.MathUtils.clamp(vehCamPitch + dy * LOOK_SENS * lookSensMul(), VEH_CAM_PITCH_MIN, VEH_CAM_PITCH_MAX);
   } else {
     // 【旧分支 fix33】左右翻转：用户实测右键拖动"上下对、左右反"，改用加号（向右拖 → 视角向右转）。
-    camYaw  += dx * LOOK_SENS;                                   // 左右拖动：水平转视角
-    camPitch = THREE.MathUtils.clamp(camPitch + dy * LOOK_SENS, -0.7, 1.2);  // 上下拖动：俯仰（上拖抬头）
+    camYaw  += dx * LOOK_SENS * lookSensMul();                                   // 左右拖动：水平转视角
+    camPitch = THREE.MathUtils.clamp(camPitch + dy * LOOK_SENS * lookSensMul(), -0.7, 1.2);  // 上下拖动：俯仰（上拖抬头）
   }
   pcLookLX = e.clientX; pcLookLY = e.clientY;
 });
@@ -33356,7 +33377,7 @@ function saveGame() {
     equippedClothes: equippedClothes.slice(),   // 2026-10-13：穿戴状态也要存
     ownedCars: ownedCars.slice(),
     ammo: { ...ammoCount }, missions: { ...missions }, drivingId: state === 'drive' && currentCar ? currentCar.saveId : null,
-    progress: { tankUnlocked: !!PROGRESS.tankUnlocked, flightPass: !!PROGRESS.flightPass, devMode: !!PROGRESS.devMode, firstPerson: !!PROGRESS.firstPerson, vehicleFreeLook: !!PROGRESS.vehicleFreeLook, motoJump: !!PROGRESS.motoJump, gfx: PROGRESS.gfx || 'auto', invLost: !!PROGRESS.invLost, showPerf: !!PROGRESS.showPerf },
+    progress: { tankUnlocked: !!PROGRESS.tankUnlocked, flightPass: !!PROGRESS.flightPass, devMode: !!PROGRESS.devMode, firstPerson: !!PROGRESS.firstPerson, vehicleFreeLook: !!PROGRESS.vehicleFreeLook, motoJump: !!PROGRESS.motoJump, gfx: PROGRESS.gfx || 'auto', invLost: !!PROGRESS.invLost, showPerf: !!PROGRESS.showPerf, lookSens: lookSensMul() },
     achv: { done: ACHY.done, count: ACHY.count, folkSeen: ACHY.folkSeen, tpFree: ACHY.tpFree },   // 【fix507】成就进度持久化
     inventory: { medkit: invCount('medkit'), stamkit: invCount('stamkit'), atkpack: invCount('atkpack'), defpack: invCount('defpack'),
                  magicshard: invCount('magicshard'), magicammo: invCount('magicammo') },   // 【fix564/fix589/fix595】背包消耗品+万花筒材料
@@ -33484,7 +33505,7 @@ function restoreSaveGame() {
   currentWeapon = WEAPONS[data.currentWeapon] && ownedWeapons.includes(data.currentWeapon) ? data.currentWeapon : 'fist';
   if (data.missions) { missions.baseIntro = !!data.missions.baseIntro; missions.tankGate = typeof data.missions.tankGate === 'string' ? data.missions.tankGate : !!data.missions.tankGate; }
   // 解锁状态（坦克使用权等）
-  if (data.progress) { PROGRESS.tankUnlocked = !!data.progress.tankUnlocked; if (data.progress.flightPass !== undefined) PROGRESS.flightPass = !!data.progress.flightPass; if (data.progress.devMode !== undefined) PROGRESS.devMode = !!data.progress.devMode; if (data.progress.firstPerson !== undefined) PROGRESS.firstPerson = !!data.progress.firstPerson; if (data.progress.vehicleFreeLook !== undefined) PROGRESS.vehicleFreeLook = !!data.progress.vehicleFreeLook; if (data.progress.motoJump !== undefined) PROGRESS.motoJump = !!data.progress.motoJump; if (typeof data.progress.gfx === 'string' && /^(auto|low|mid|high)$/.test(data.progress.gfx)) PROGRESS.gfx = data.progress.gfx; if (data.progress.invLost !== undefined) PROGRESS.invLost = !!data.progress.invLost; if (data.progress.showPerf !== undefined) PROGRESS.showPerf = !!data.progress.showPerf; try { if (PROGRESS.devMode && typeof setDevMode === 'function') setDevMode(true); } catch (e) {} }   // 【fix47】永久往返机票也要能存下来　【fix63】开发者模式跨重启保留（用户要求不要默认自动退出）　【fix516】第一人称视角跨重启保留　【fix538】车辆自由视角
+  if (data.progress) { PROGRESS.tankUnlocked = !!data.progress.tankUnlocked; if (data.progress.flightPass !== undefined) PROGRESS.flightPass = !!data.progress.flightPass; if (data.progress.devMode !== undefined) PROGRESS.devMode = !!data.progress.devMode; if (data.progress.firstPerson !== undefined) PROGRESS.firstPerson = !!data.progress.firstPerson; if (data.progress.vehicleFreeLook !== undefined) PROGRESS.vehicleFreeLook = !!data.progress.vehicleFreeLook; if (data.progress.motoJump !== undefined) PROGRESS.motoJump = !!data.progress.motoJump; if (typeof data.progress.gfx === 'string' && /^(auto|low|mid|high)$/.test(data.progress.gfx)) PROGRESS.gfx = data.progress.gfx; if (data.progress.invLost !== undefined) PROGRESS.invLost = !!data.progress.invLost; if (data.progress.showPerf !== undefined) PROGRESS.showPerf = !!data.progress.showPerf; if (data.progress.lookSens !== undefined) PROGRESS.lookSens = saveNumber(data.progress.lookSens, 1, 0.4, 2); try { if (PROGRESS.devMode && typeof setDevMode === 'function') setDevMode(true); } catch (e) {} }   // 【fix47】永久往返机票也要能存下来　【fix63】开发者模式跨重启保留（用户要求不要默认自动退出）　【fix516】第一人称视角跨重启保留　【fix538】车辆自由视角
   // 【fix507】成就进度恢复（静默，不重复发奖）
   try {
     if (data.achv) {
@@ -42000,6 +42021,31 @@ function setPerf(on) {
   if (_pb) _pb.addEventListener('click', () => setPerf(!PROGRESS.showPerf));
 }
 syncPerfBtn();
+// 【fix623】视角/准星灵敏度滑块：拖动中只更新数值，松手后才写存档，避免高频 localStorage
+function syncLookSensRow() {
+  const el = document.getElementById('setLookSens');
+  const lab = document.getElementById('setLookSensVal');
+  const v = lookSensMul();
+  if (el && Number(el.value) !== v) el.value = String(v);
+  if (lab) lab.textContent = v.toFixed(1) + '×';
+}
+function setLookSens(v, save) {
+  const n = Number(v);
+  PROGRESS.lookSens = (isFinite(n) && n > 0) ? Math.max(0.4, Math.min(2, n)) : 1;
+  syncLookSensRow();
+  if (save !== false) {
+    try { saveGame(); } catch (e) {}
+    try { setHint('视角/准星灵敏度：' + lookSensMul().toFixed(1) + '×'); } catch (e) {}
+  }
+}
+{
+  const _ls = document.getElementById('setLookSens');
+  if (_ls) {
+    _ls.addEventListener('input', () => setLookSens(_ls.value, false));
+    _ls.addEventListener('change', () => setLookSens(_ls.value, true));
+  }
+}
+syncLookSensRow();
 // ==================== 【fix567】画质档位 ====================
 // 用户反馈："手机上画质比较低，枪战很卡，有时候直接崩溃自动退出"。
 // 三个抱怨其实是一件事的两面：分辨率越高越清楚，但也越吃 GPU 填充率。
@@ -42065,7 +42111,7 @@ function syncLayoutModeTabs() {
   if (!layoutEditing) layoutEditMode = getCurMode();
   document.querySelectorAll('#layoutModeRow .mode-tab').forEach(x => x.classList.toggle('active', x.getAttribute('data-m') === layoutEditMode));
 }
-document.getElementById('settingsBtn').addEventListener('click', () => { document.getElementById('setPanel').style.display = 'block'; syncLayoutModeTabs(); syncViewModeButtons(); try { syncVehLookBtn(); } catch (e) {} try { syncMotoJumpBtn(); } catch (e) {} try { syncPerfBtn(); } catch (e) {} try { syncGfxRow(); } catch (e) {} });
+document.getElementById('settingsBtn').addEventListener('click', () => { document.getElementById('setPanel').style.display = 'block'; syncLayoutModeTabs(); syncViewModeButtons(); try { syncVehLookBtn(); } catch (e) {} try { syncMotoJumpBtn(); } catch (e) {} try { syncPerfBtn(); } catch (e) {} try { syncLookSensRow(); } catch (e) {} try { syncGfxRow(); } catch (e) {} });
 // 【fix180】设置面板里的开发者入口
 const _setDevBtn = document.getElementById('setDevBtn');
 if (_setDevBtn) _setDevBtn.addEventListener('click', () => { try { openDevPanel(); } catch (e) {} });
