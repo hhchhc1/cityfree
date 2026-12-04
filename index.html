@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix632-dev-panel">
+<meta name="cf-build" content="20261204-fix633-dev-gold">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -5990,25 +5990,26 @@ function setDevMode(on) {
   devMode = !!on;
   PROGRESS.devMode = !!on;   // 【fix63】写进存档，重启后不再默认退出（用户要求）
   if (devMode) {
-    // 【fix15】进入前先记下金币和技能点（只在第一次进入时备份，退出会清空，
-    // 避免重复进出把备份覆盖成"进模式后的 999999"）。
-    if (devModeGoldBackup === null) devModeGoldBackup = gold;
-    // 【2026-10-21·fix31 移植】不再灌"无限技能点"、也不再放开技能上限：
-    // 开发者模式**只给无限金币**，人物属性保持和普通模式完全一样
-    // （用户要求："就算进开发者模式，人物属性也和普通模式一样，不要 99，就 10 个就行了"）。
-  if (devMode) player.stamina = player.maxStamina;   // 【fix176】开发者模式耐力常满
+    // 【fix633】进入前金币写进 PROGRESS.devGold 并随存档保存：
+    // 刷新/读档后 devGold 还在，退出时就能还原；已有值（从存档恢复）绝不覆盖。
+    if (typeof PROGRESS.devGold !== 'number') PROGRESS.devGold = gold;
+    devModeGoldBackup = PROGRESS.devGold;
+    // 【fix31】开发者模式只给无限金币，人物属性保持和普通模式完全一样。
     gold = 999999;
-    player.stamina = player.maxStamina;   // 【fix176】开发者模式：耐力常满（血量仍和普通模式一样）
+    player.stamina = player.maxStamina;   // 耐力常满（血量仍和普通模式一样）
     recomputeStats();
     floatText('开发者模式已开启', '#c9a8ff');
     // 【fix632·2026-12-04·用户："开发者模式进入后，文字显示：金币999999，耐力常满就行"】
     // 原来一段四行说明又长又挡视线，精简成一行核心信息。
     showOverlay('开发者模式\n\n金币 999999　·　耐力常满', 6);
+    try { saveGame(); } catch (e) {}   // 【fix633】立刻把 devGold 写进存档
   } else {
-    // 【fix15】退出还原：金币回到进入前的数量（技能等级保留，方便继续看高等级数值）
-    // 【fix40 清理】删掉了恒为假的 devModeSpBackup 还原分支（见 4447 行说明）。
-    if (devModeGoldBackup !== null) { gold = devModeGoldBackup; devModeGoldBackup = null; }
+    // 【fix633】优先用持久化备份还原（刷新/读档后也有效）；只有内存备份时兜底。
+    if (typeof PROGRESS.devGold === 'number') { gold = PROGRESS.devGold; PROGRESS.devGold = null; }
+    else if (devModeGoldBackup !== null) { gold = devModeGoldBackup; }
+    devModeGoldBackup = null;
     floatText('已退出开发者模式（金币已还原）', '#c9a8ff');
+    try { saveGame(); } catch (e) {}   // 还原后的金币立刻落盘
   }
   refreshDevBtnText();
   try { renderStats(); } catch (e) {}
@@ -13818,7 +13819,7 @@ const _ropeFrom = new THREE.Vector3(0, 1, 0), _ropeTo = new THREE.Vector3();
 // 【fix567·2026-11-24·用户："手机上画质比较低，枪战的时候会很卡，有时候直接崩溃自动退出"】
 // gfx：画质档位。'auto' = 跟随自动降质（旧行为）；'low'/'mid'/'high' = 玩家手动锁定。
 // 手动锁定后 updateAutoQuality() 不再插手 —— 用户明确选了档位，就不该被系统偷偷改回去。
-const PROGRESS = { tankUnlocked: false, flightPass: false, devMode: false, signTheme: 0, firstPerson: false, vehicleFreeLook: false, motoJump: false, gfx: 'auto', invLost: false, showPerf: false, lookSens: 1 };   // 【fix63】开发者模式要能跨重启记住   // flightPass=永久往返机票（fix47）   // 【fix516】firstPerson=第一人称视角开关   // 【fix538】vehicleFreeLook=开车时能否自由拖动视角（默认关）   // 【fix539】motoJump=摩托车能否按空格跳跃（默认关）   // 【fix567】gfx=画质档位（auto/low/mid/high）   // 【fix576b】invLost=外族入侵时阵地失守（城市旗被恶魔旗换掉，下次打进攻战）   // 【fix622】showPerf=设置里的性能数据浮层开关（默认关）   // 【fix623】lookSens=视角/准星拖动灵敏度倍率（0.4~2，默认 1）
+const PROGRESS = { tankUnlocked: false, flightPass: false, devMode: false, signTheme: 0, firstPerson: false, vehicleFreeLook: false, motoJump: false, gfx: 'auto', invLost: false, showPerf: false, lookSens: 1, devGold: null };   // 【fix633】devGold=进入开发者模式前的金币（随存档持久化，退出/刷新都能还原）   // 【fix63】开发者模式要能跨重启记住   // flightPass=永久往返机票（fix47）   // 【fix516】firstPerson=第一人称视角开关   // 【fix538】vehicleFreeLook=开车时能否自由拖动视角（默认关）   // 【fix539】motoJump=摩托车能否按空格跳跃（默认关）   // 【fix567】gfx=画质档位（auto/low/mid/high）   // 【fix576b】invLost=外族入侵时阵地失守（城市旗被恶魔旗换掉，下次打进攻战）   // 【fix622】showPerf=设置里的性能数据浮层开关（默认关）   // 【fix623】lookSens=视角/准星拖动灵敏度倍率（0.4~2，默认 1）
 // 【fix623】视角/准星灵敏度的统一倍率。存档被手改坏时兜底回 1.0，避免拖动直接飞出去。
 function lookSensMul() {
   const v = Number(PROGRESS.lookSens);
@@ -33415,12 +33416,17 @@ function saveGame() {
       sHpRegen: player.sHpRegen, sStamRegen: player.sStamRegen, sDrive: player.sDrive, sAccel: player.sAccel
     },
     position: { x: person.position.x, y: person.position.y, z: person.position.z, angle: personAngle.v },
-    gold, heat, wanted, wantedDecay,
+    // 【fix633·2026-12-04·用户："退出开发者模式后金币还是那么多"】
+    // 根因：开发者模式下 gold=999999 被原样写进存档；读档恢复 devMode 时又把 999999 当成
+    // "进入前金币"备份，退出自然还原成 999999。
+    // 修复：开发者模式下存档写进入前的金币（PROGRESS.devGold），不写 999999。
+    gold: (devMode && typeof PROGRESS.devGold === 'number') ? PROGRESS.devGold : gold,
+    heat, wanted, wantedDecay,
     currentWeapon, ownedWeapons: ownedWeapons.slice(), ownedClothes: ownedClothes.slice(),
     equippedClothes: equippedClothes.slice(),   // 2026-10-13：穿戴状态也要存
     ownedCars: ownedCars.slice(),
     ammo: { ...ammoCount }, missions: { ...missions }, drivingId: state === 'drive' && currentCar ? currentCar.saveId : null,
-    progress: { tankUnlocked: !!PROGRESS.tankUnlocked, flightPass: !!PROGRESS.flightPass, devMode: !!PROGRESS.devMode, firstPerson: !!PROGRESS.firstPerson, vehicleFreeLook: !!PROGRESS.vehicleFreeLook, motoJump: !!PROGRESS.motoJump, gfx: PROGRESS.gfx || 'auto', invLost: !!PROGRESS.invLost, showPerf: !!PROGRESS.showPerf, lookSens: lookSensMul() },
+    progress: { tankUnlocked: !!PROGRESS.tankUnlocked, flightPass: !!PROGRESS.flightPass, devMode: !!PROGRESS.devMode, devGold: (typeof PROGRESS.devGold === 'number' ? PROGRESS.devGold : null), firstPerson: !!PROGRESS.firstPerson, vehicleFreeLook: !!PROGRESS.vehicleFreeLook, motoJump: !!PROGRESS.motoJump, gfx: PROGRESS.gfx || 'auto', invLost: !!PROGRESS.invLost, showPerf: !!PROGRESS.showPerf, lookSens: lookSensMul() },
     achv: { done: ACHY.done, count: ACHY.count, folkSeen: ACHY.folkSeen, tpFree: ACHY.tpFree },   // 【fix507】成就进度持久化
     inventory: { medkit: invCount('medkit'), stamkit: invCount('stamkit'), atkpack: invCount('atkpack'), defpack: invCount('defpack'),
                  magicshard: invCount('magicshard'), magicammo: invCount('magicammo') },   // 【fix564/fix589/fix595】背包消耗品+万花筒材料
@@ -33548,7 +33554,7 @@ function restoreSaveGame() {
   currentWeapon = WEAPONS[data.currentWeapon] && ownedWeapons.includes(data.currentWeapon) ? data.currentWeapon : 'fist';
   if (data.missions) { missions.baseIntro = !!data.missions.baseIntro; missions.tankGate = typeof data.missions.tankGate === 'string' ? data.missions.tankGate : !!data.missions.tankGate; }
   // 解锁状态（坦克使用权等）
-  if (data.progress) { PROGRESS.tankUnlocked = !!data.progress.tankUnlocked; if (data.progress.flightPass !== undefined) PROGRESS.flightPass = !!data.progress.flightPass; if (data.progress.devMode !== undefined) PROGRESS.devMode = !!data.progress.devMode; if (data.progress.firstPerson !== undefined) PROGRESS.firstPerson = !!data.progress.firstPerson; if (data.progress.vehicleFreeLook !== undefined) PROGRESS.vehicleFreeLook = !!data.progress.vehicleFreeLook; if (data.progress.motoJump !== undefined) PROGRESS.motoJump = !!data.progress.motoJump; if (typeof data.progress.gfx === 'string' && /^(auto|low|mid|high)$/.test(data.progress.gfx)) PROGRESS.gfx = data.progress.gfx; if (data.progress.invLost !== undefined) PROGRESS.invLost = !!data.progress.invLost; if (data.progress.showPerf !== undefined) PROGRESS.showPerf = !!data.progress.showPerf; if (data.progress.lookSens !== undefined) PROGRESS.lookSens = saveNumber(data.progress.lookSens, 1, 0.4, 2); try { if (PROGRESS.devMode && typeof setDevMode === 'function') setDevMode(true); } catch (e) {} }   // 【fix47】永久往返机票也要能存下来　【fix63】开发者模式跨重启保留（用户要求不要默认自动退出）　【fix516】第一人称视角跨重启保留　【fix538】车辆自由视角
+  if (data.progress) { PROGRESS.tankUnlocked = !!data.progress.tankUnlocked; if (data.progress.flightPass !== undefined) PROGRESS.flightPass = !!data.progress.flightPass; if (data.progress.devMode !== undefined) PROGRESS.devMode = !!data.progress.devMode; if (typeof data.progress.devGold === 'number') PROGRESS.devGold = data.progress.devGold; else if (PROGRESS.devMode) PROGRESS.devGold = 0; /* fix633 旧存档无 devGold：退出归零，不把 999999 当备份 */ if (data.progress.firstPerson !== undefined) PROGRESS.firstPerson = !!data.progress.firstPerson; if (data.progress.vehicleFreeLook !== undefined) PROGRESS.vehicleFreeLook = !!data.progress.vehicleFreeLook; if (data.progress.motoJump !== undefined) PROGRESS.motoJump = !!data.progress.motoJump; if (typeof data.progress.gfx === 'string' && /^(auto|low|mid|high)$/.test(data.progress.gfx)) PROGRESS.gfx = data.progress.gfx; if (data.progress.invLost !== undefined) PROGRESS.invLost = !!data.progress.invLost; if (data.progress.showPerf !== undefined) PROGRESS.showPerf = !!data.progress.showPerf; if (data.progress.lookSens !== undefined) PROGRESS.lookSens = saveNumber(data.progress.lookSens, 1, 0.4, 2); try { if (PROGRESS.devMode && typeof setDevMode === 'function') setDevMode(true); } catch (e) {} }   // 【fix47】永久往返机票也要能存下来　【fix63】开发者模式跨重启保留（用户要求不要默认自动退出）　【fix516】第一人称视角跨重启保留　【fix538】车辆自由视角
   // 【fix507】成就进度恢复（静默，不重复发奖）
   try {
     if (data.achv) {
