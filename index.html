@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix639-civil-help">
+<meta name="cf-build" content="20261204-fix640-sixstar-support">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -1626,9 +1626,9 @@ function inv588DamageTarget(tgt, dmg, gun, fromX, fromZ, attacker) {
   // 【fix595】把攻击者传下去：只有异族入侵者/敌方载具打玩家才用红色 hostile 弹道。
   if (tgt.player) { npcShotPlayer(dmg, fromX, fromZ, gun || 'rifle', false, attacker); return; }
   if (tgt.isCop) { try { hitCop(tgt.cop || tgt, dmg, 'npc'); } catch (e) {} return; }
-  if (tgt.isMilHeli) { try { damageMilHeli(dmg); } catch (e) {} return; }
+  if (tgt.isMilHeli) { try { damageMilHeli(dmg, tgt.o); } catch (e) {} return; }
   if (tgt.isMilTank) {
-    try { const mt = (typeof milTank !== 'undefined') ? milTank : null; if (mt) damageCar(mt, dmg, false); } catch (e) {}
+    try { if (tgt.o) damageCar(tgt.o, dmg, false); } catch (e) {}   // 【fix640】tgt.o 直接指向主坦克或六星僚车
     return;
   }
   if (tgt.hp !== undefined) {
@@ -14560,13 +14560,16 @@ function nearestInvFoe(x, z, maxD) {
   // 【fix588】用户："敌人也可以打军方的飞机和坦克" —— 原来 nearestInvFoe 只扫人和警察，
   // milHeli / milTank 是独立对象，外敌和异族载具根本不知道它们存在。补成统一目标包装。
   try {
-    if (typeof milHeli !== 'undefined' && milHeli) {
-      const dx = milHeli.x - x, dz = milHeli.z - z, d2 = dx * dx + dz * dz;
-      if (d2 < bd) { bd = d2; best = { x: milHeli.x, z: milHeli.z, y: milHeli.y, isMilHeli: true, o: milHeli }; }
+    // 【fix640】六星僚机/僚车也纳入外敌索敌，否则它们会在敌人面前"隐身"
+    for (const h of [milHeli].concat(milHeliEscorts)) {
+      if (!h) continue;
+      const dx = h.x - x, dz = h.z - z, d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = { x: h.x, z: h.z, y: h.y, isMilHeli: true, o: h }; }
     }
-    if (typeof milTank !== 'undefined' && milTank && !milTank.exploded) {
-      const dx = milTank.x - x, dz = milTank.z - z, d2 = dx * dx + dz * dz;
-      if (d2 < bd) { bd = d2; best = { x: milTank.x, z: milTank.z, y: milTank.y, isMilTank: true, o: milTank }; }
+    for (const t of [milTank].concat(milTankEscorts)) {
+      if (!t || t.exploded) continue;
+      const dx = t.x - x, dz = t.z - z, d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = { x: t.x, z: t.z, y: t.y, isMilTank: true, o: t }; }
     }
   } catch (e) {}
   return best;
@@ -18419,8 +18422,8 @@ function addWanted(n) {
   // 只有 5 星封顶，所以 4→5 这一段相当于难度翻倍 —— 配合上面拉长的击杀阶梯，
   // 升五星从"杀穿一条街"变成"真的要把整座城掀一遍"。（写 n*0.5 的话杀警察 +2 会变成 +1，
   // 一枪一个警察就直接满星，等于没加难度。）
-  // 【fix589】六星（民愤）期间"不能犯任何错误"：杀人/撞人等犯事把 180 秒倒计时清零重来。
-  // 六星已经是最高档，加星不会突破 6，但每次犯事都要重新熬满 180 秒才能平息。
+  // 【fix589】六星（民愤）期间"不能犯任何错误"：杀人/撞人等犯事把倒计时清零重来。
+  // 【fix640】倒计时由 180 秒改为 60 秒；六星仍是最高档，每次犯事都要重新熬满 60 秒才能平息。
   if (civilRage && wanted >= 6 - 1e-6) {
     wantedDecay = 0;
     rageResetHint(false);
@@ -18738,6 +18741,7 @@ function clearWantedAndHate(giveBreather) {
   killBountyCount = 0; wantedDecay = 0; _shootStarT = -1e9;
   // 【fix589】消星卡/被捕时一并平息六星民愤，否则星级清了全城还在追
   civilRage = false; milHeliKilled = false; milTankKilled = false; _civilRageTick = 0;
+  try { clearSixStarSupport(); } catch (e) {}   // 【fix640】消星/被捕时撤走六星增援
   const breath = (giveBreather === false) ? 0 : 1.2;   // 给一点喘息，别清完立刻又被打
   for (const c of cops) {
     c.aggro = false; c.huntT = 0;
@@ -22780,6 +22784,7 @@ function applyExplosionDamage(v) {
 }
 function explodeCar(v) {
   if (!v || isBicycle(v)) return;   // 自行车永不爆炸
+  if (invFriendlyVehicle(v)) return;   // 【fix640】战场友军载具永不炸（燃烧/撞击等旁路）
   // 炸车是重大公共事件：加通缉星、警察立刻来追
   if (!v._countedHeat) { v._countedHeat = true; addWanted(0.5); addHeat(20); }   // 【2026-10-20·fix27】炸车原来加整 1 星（且绕过 2 星轻罪封顶）→ 4 辆炸车就 4 星，太离谱；改为半星，且 4 星以上仍走 addWanted 的"高星半颗"抗性。同一辆车只加一次星
   if (v.exploded) return; v.exploded = true;
@@ -22900,6 +22905,9 @@ function invFriendlyVehicle(v) {
   if (v._invPoliceCar || v.isParkedCop || v._isCop) return true;
   if (typeof milHeli !== 'undefined' && v === milHeli) return true;
   if (typeof milTank !== 'undefined' && v === milTank) return true;
+  // 【fix640】六星僚机/僚车同样是来帮忙的友军，一并受保护
+  if (typeof milHeliEscorts !== 'undefined' && milHeliEscorts.indexOf(v) >= 0) return true;
+  if (typeof milTankEscorts !== 'undefined' && milTankEscorts.indexOf(v) >= 0) return true;
   return false;
 }
 function invFriendlyHitHint() {
@@ -22911,6 +22919,9 @@ function invFriendlyHitHint() {
 function damageCar(v, n, showText) {
   if (v.exploded) return;
   if (isBicycle(v)) return;   // 自行车没有耐久：不损耗、不冒烟、不爆炸
+  // 【fix640】入口统一兜底：火箭/手雷 AOE、坦克炮、万花筒等路径会绕过射击判定直接调 damageCar，
+  // fix620 只在射击/踢击入口挡了，所以战场友军警车/军方坦克还是会被打爆。
+  if (invFriendlyVehicle(v)) { invFriendlyHitHint(); return; }
   const dur = carDurability(v);
   v.damage = (v.damage || 0) + (n || 1);
   // 每次挨打都出一小簇火花（撞击感），但大团火花/烟要等真的损毁了才有
@@ -26244,10 +26255,12 @@ function inv588MagicBlast(tx, tz, R, dmg, rocket, ty) {
     if (dist <= R) apply(v, 'car', dist);
   }
   // 军方直升机独立结算（飞碟在 cars 里，走上面的 damageCar）。
-  if (typeof milHeli !== 'undefined' && milHeli && !milHeli.exploded && typeof ty === 'number') {
-    const dh = Math.hypot(milHeli.x - tx, milHeli.z - tz);
-    if (dh <= R + 2 && Math.abs((milHeli.y || 0) - ty) < 8) {
-      try { damageMilHeli(Math.max(1, Math.round(dmg * 0.8))); } catch (e) {}
+  // 【fix640】六星僚机一并参与 AOE（友军伤害由 damageMilHeli 入口统一拦）
+  for (const h of [milHeli].concat(milHeliEscorts)) {
+    if (!h || h.exploded || typeof ty !== 'number') continue;
+    const dh = Math.hypot(h.x - tx, h.z - tz);
+    if (dh <= R + 2 && Math.abs((h.y || 0) - ty) < 8) {
+      try { damageMilHeli(Math.max(1, Math.round(dmg * 0.8)), h); } catch (e) {}
     }
   }
 }
@@ -26525,13 +26538,15 @@ function shoot(w, count) {
     // 根因：军方直升机是独立对象，不在 cars/traffic 里，ray() 根本扫不到它；
     // 而且 testV 有"离地 2.6m 内才算命中"的高度限制，悬在 25m 空中的东西永远进不来。
     // 这里单独做一次 3D 判定：横向偏差 < 4.8m 且弹道在该距离的实际高度贴近机身才算命中。
-    if (milHeli) {
-      const ox = milHeli.x - px, oz = milHeli.z - pz;
+    // 【fix640】六星僚机也要能被射线打到（友军伤害在 applyBulletHit 统一拦）
+    for (const h of [milHeli].concat(milHeliEscorts)) {
+      if (!h) continue;
+      const ox = h.x - px, oz = h.z - pz;
       const t = ox * dx + oz * dz;
       if (t > 0 && t < w.range) {
         const perp = Math.abs(ox * dz - oz * dx);
         const ry = muzzleY + t * slope;
-        if (perp < 4.8 && Math.abs(ry - milHeli.y) < 3.4 && t < bd) { bd = t; best = { k: 'heli', o: milHeli }; hs = false; }
+        if (perp < 4.8 && Math.abs(ry - h.y) < 3.4 && t < bd) { bd = t; best = { k: 'heli', o: h }; hs = false; }
       }
     }
     // 【fix590·2026-11-29·用户："敌方飞碟打到之后不减耐久，它是可以被打炸的，和直升机一样"】
@@ -26574,13 +26589,15 @@ function shoot(w, count) {
     for (const t of traffic) if (!t.exploded) put(t, 'car', (t.radius || 1.6) + 0.4);
     for (const pc of policeCars) if (!pc.exploded) put(pc, 'car', (pc.radius || 1.6) + 0.4);
     // 【fix549】狙击枪同样要能打中悬在空中的军方直升机（带高度判定，别把脚下那发也算进去）
-    if (milHeli) {
-      const ox = milHeli.x - px, oz = milHeli.z - pz;
+    // 【fix640】六星僚机同样可被狙击射线穿透判定命中
+    for (const h of [milHeli].concat(milHeliEscorts)) {
+      if (!h) continue;
+      const ox = h.x - px, oz = h.z - pz;
       const t = ox * dx + oz * dz;
       if (t > 0 && t <= limit) {
         const perp = Math.abs(ox * dz - oz * dx);
         const ry = muzzleY + t * slope;
-        if (perp < 4.8 && Math.abs(ry - milHeli.y) < 3.4) arr.push({ k: 'heli', o: milHeli, t });
+        if (perp < 4.8 && Math.abs(ry - h.y) < 3.4) arr.push({ k: 'heli', o: h, t });
       }
     }
     // 【fix590】狙击穿透同样要能打中高空异族飞碟（和上面的 ray() 判定保持一致）
@@ -26788,9 +26805,11 @@ spawnShockRing(hx, ey, hz, 1.2, 12, 0.5, 0xffc45a);
     for (const v of traffic) damageVehicle(v);
     for (const v of policeCars) damageVehicle(v);
     // 【fix549】军方直升机：3D 距离判定（它在空中，只比平面距离会把"炸在机腹正下方"也算命中）
-    if (milHeli) {
-      const hd = Math.hypot(milHeli.x - hx, milHeli.y - ey, milHeli.z - hz);
-      if (hd < R) damageMilHeli(Math.max(24, at(hd) * 2.5));
+    // 【fix640】六星僚机同样吃火箭 AOE（入侵时由 damageMilHeli 入口拦为友军免伤）
+    for (const h of [milHeli].concat(milHeliEscorts)) {
+      if (!h) continue;
+      const hd = Math.hypot(h.x - hx, h.y - ey, h.z - hz);
+      if (hd < R) damageMilHeli(Math.max(24, at(hd) * 2.5), h);
     }
     // 【fix590】异族飞碟：上面 damageVehicle 对 cars 用平面距离 + 高度衰减 vFade，
     // 火箭弹炸在 24m 高的飞碟脚下时伤害几乎衰减到 0。这里补 3D 判定，
@@ -30970,6 +30989,9 @@ function updateDayNight(dt) {
 // 一旦 engaged 就不再退回 incoming，否则玩家一直跑、直升机一直追不上，
 // 星级就永远掉不下来（比"跑 10 秒就掉星"更难受）。
 var milHeli = null;
+// 【fix640】六星增援：主直升机/坦克之外还能有僚机僚车（目标场上一共 2 架 + 2 辆）。
+// 复用现有单实例 AI：更新时临时把全局指针指向僚机，跑完再换回来，避免把 100+ 行 AI 全部重写。
+var milHeliEscorts = [];
 // 【fix544·2026-11-21·用户："军方出动的直升飞机怎么还能穿墙？？还有螺旋桨都不转，
 //   而且刚看见就没了就4星了，大大延长5星到4星的衰减时间"】
 // 三个根因，逐个修：
@@ -31027,7 +31049,7 @@ function milHeliPlayerPos() {
   const py = person.position.y;
   return { x: person.position.x, y: (typeof py === 'number' && isFinite(py)) ? py : 0, z: person.position.z };
 }
-function spawnMilHeli() {
+function spawnMilHeli(extra) {
   if (typeof window.__buildHeliModel !== 'function') return null;
   // 【fix544】停机坪坐标由军事基地那段 IIFE 写到 window 上；万一世界生成时那段没跑到，
   // 就退化成"从玩家西北方向 420m 的空中飞来"，保证五星一定能叫出直升机。
@@ -31040,10 +31062,13 @@ function spawnMilHeli() {
   if (!g) return null;
   // 【fix546】原来直接生在停机坪正上方，和玩家那架停着的军用直升机几乎完全重合 ——
   // 玩家站在坪上会以为"根本没派飞机来"。改成往基地内侧偏 16m、并直接抬到 18m 空中。
-  const sx = pad.x - 16, sy = pad.y + 18, sz = pad.z;
+  // 【fix640】僚机往基地另一侧错开 24m，避免两架直升机出生时重叠成一个模型
+  const sx = pad.x - 16 + (extra ? 24 : 0), sy = pad.y + 18, sz = pad.z + (extra ? -12 : 0);
   g.position.set(sx, sy, sz);
   scene.add(g);
-  milHeli = { group: g, x: sx, y: sy, z: sz, angle: 0, state: 'incoming', shootCd: 2.4, rotor: 0, orbit: 0, hp: MIL_HELI_HP, burstLeft: 0, burstT: 0, burstCd: 1.6 };
+  const h = { group: g, x: sx, y: sy, z: sz, angle: 0, state: 'incoming', shootCd: 2.4, rotor: 0, orbit: 0, hp: MIL_HELI_HP, burstLeft: 0, burstT: 0, burstCd: 1.6 };
+  if (extra) { milHeliEscorts.push(h); return h; }   // 僚机不抢主实例的提示
+  milHeli = h;
   setHint('军方直升机已从军事基地起飞！');
   try { floatText('军方出动', '#ff5544'); } catch (e) {}
   try { sfx('siren'); } catch (e) {}
@@ -31074,6 +31099,7 @@ window.__milHeliInfo = function () {
 // 敌方坦克，压到 55m 内用主炮点名（炮弹按玩家速度预判落点，走位可以躲）。
 // 它被 push 进 cars，所以玩家的枪 / 火箭筒走普通载具伤害就能把它打爆。
 var milTank = null;
+var milTankEscorts = [];   // 【fix640】六星僚车（和 milHeliEscorts 同理）
 var milTankCd = 0;   // 被打爆后的补给冷却：否则一炸就原地刷一辆新的，玩家永远打不完
 function playerInHeliNow() {
   return state === 'drive' && currentCar && !currentCar.exploded && currentCar.isHelicopter;
@@ -31130,7 +31156,7 @@ function milTankNearPlayerSpot() {
   best.y = terrainHeight(best.x, best.z);
   return best;
 }
-function spawnMilTank() {
+function spawnMilTank(extra) {
   if (typeof window.__buildTankModel !== 'function') return null;
   const pad = window.MIL_TANKPAD || { x: -255, y: 2.5, z: 140 };
   // 【fix560】入侵期间仍按原来的战场边界集结；普通五星追捕走下面 fix589 的"玩家附近"落点。
@@ -31146,7 +31172,7 @@ function spawnMilTank() {
   g.position.set(sx, (gate.y !== undefined ? gate.y : pad.y) + 0.8, sz);
   addTankBlueFlag(g);   // 【fix558】插蓝旗
   scene.add(g);
-  milTank = {
+  const t = {
     group: g, x: sx, y: (gate.y !== undefined ? gate.y : pad.y) + 0.8, z: sz, angle: 0, turretRel: 0,
     radius: 3.0, durability: 360, damage: 0, hp: 360,
     shootCd: 3.6, state: 'incoming', leaveT: 0,
@@ -31154,7 +31180,11 @@ function spawnMilTank() {
     // isEnemyTank 用来和"玩家那辆军用坦克"区分（补给/重生判定要排除它）。
     isTank: true, isEnemyTank: true, fixed: true, exploded: false, topSpeed: 16, accel: 6
   };
-  cars.push(milTank);   // 进 cars：玩家的子弹/火箭弹才打得到它
+  // 【fix640】僚车错开落点，别和主坦克叠在一起
+  if (extra) { t.x += 18; t.z += 12; t.group.position.x = t.x; t.group.position.z = t.z; }
+  cars.push(t);   // 进 cars：玩家的子弹/火箭弹才打得到它
+  if (extra) { milTankEscorts.push(t); return t; }   // 僚车不抢主实例提示
+  milTank = t;
   setHint('军方坦克已出动！');
   try { floatText('军方出动坦克', '#ff8844'); } catch (e) {}
   try { sfx('siren'); } catch (e) {}
@@ -31204,7 +31234,7 @@ function syncBaseVehicleSortie() {
     }
   }
 }
-function updateMilTank(dt) {
+function _updateMilTankMain(dt) {
   if (milTankCd > 0) milTankCd = Math.max(0, milTankCd - dt);
   // 【fix552】五星就派坦克，不再要求"玩家正坐在直升机里"（飞机坦克一起出）
   if (!milTank) {
@@ -31328,6 +31358,19 @@ function updateMilTank(dt) {
 // 它们既不在 militaryTank 的 updateMilTank 里，也没有自己的更新函数，
 // 于是玩家不上车就永远停在原地，玩家下车后又被通用载具逻辑当成"停好的车"冻住。
 // 现在给它们独立的 AI：只要没被玩家驾驶，就自动找目标（玩家/市民/警察/军方）推进开火。
+// 【fix640】六星僚车：和直升机同理，临时换指针复用整套坦克 AI
+function updateMilTank(dt) {
+  _updateMilTankMain(dt);
+  for (let i = milTankEscorts.length - 1; i >= 0; i--) {
+    const t = milTankEscorts[i];
+    if (!t || t.exploded) { milTankEscorts.splice(i, 1); continue; }
+    const _saved = milTank;
+    milTank = t;
+    try { _updateMilTankMain(dt); } catch (e) { console.warn('[sixStarTank]', e); }
+    if (milTank !== t) milTankEscorts.splice(i, 1);
+    milTank = _saved;
+  }
+}
 function updateAlienVehicles(dt) {
   if (!invasionActive || !ALIEN_VEHICLES || !ALIEN_VEHICLES.length) return;
   for (const c of ALIEN_VEHICLES) {
@@ -31499,18 +31542,21 @@ function milHeliPose(dt) {
   if (_mr) _mr.rotation.y = milHeli.rotor;
   if (_tr) _tr.rotation.x = milHeli.rotor * 2.2;
 }
-function damageMilHeli(n) {
-  if (!milHeli) return;
-  if (milHeli.hp === undefined) milHeli.hp = MIL_HELI_HP;
-  milHeli.hp -= n;
-  try { spawnBurst(milHeli.x, milHeli.z, 0xffcc55, 5, milHeli.y); } catch (e) {}
-  try { sfxNear('hit', milHeli.x, milHeli.z, 90); } catch (e) {}
-  if (milHeli.hp <= 0) crashMilHeli();
+function damageMilHeli(n, h) {
+  const _h = h || milHeli;
+  if (!_h) return;
+  if (invFriendlyVehicle(_h)) { invFriendlyHitHint(); return; }   // 【fix640】AOE/万花筒等旁路也不能打爆友军飞机
+  if (_h.hp === undefined) _h.hp = MIL_HELI_HP;
+  _h.hp -= n;
+  try { spawnBurst(_h.x, _h.z, 0xffcc55, 5, _h.y); } catch (e) {}
+  try { sfxNear('hit', _h.x, _h.z, 90); } catch (e) {}
+  if (_h.hp <= 0) crashMilHeli(_h);
 }
-function crashMilHeli() {
-  if (!milHeli) return;
-  const x = milHeli.x, y = milHeli.y, z = milHeli.z;
-  const g = milHeli.group, ang = milHeli.angle || 0;
+function crashMilHeli(h) {
+  const _h = h || milHeli;
+  if (!_h) return;
+  const x = _h.x, y = _h.y, z = _h.z;
+  const g = _h.group, ang = _h.angle || 0;
   try { spawnFireball(x, y, z, 1.4, 6.0, 0.5, 0xffb347); } catch (e) {}
   try { spawnBurst(x, z, 0xffaa33, 26, y); } catch (e) {}
   try { sfxNear('boom', x, z, 170); } catch (e) {}
@@ -31694,7 +31740,7 @@ function maybeSpawnRpgSoldier(car) {
   const ang = Math.atan2(person.position.x - sx, person.position.z - sz);
   return spawnRpgSoldier(sx, sz, ang);
 }
-function updateMilHeli(dt) {
+function _updateMilHeliMain(dt) {
   if (milHeliCd > 0) milHeliCd = Math.max(0, milHeliCd - dt);
   // 【fix552·2026-11-21·用户："如果玩家5星了就直接派出飞机坦克，不论是否占用其中一个"】
   // 现在不再因为"玩家坐在直升机里"就把它召回：五星就是两架一起派（坦克见 updateMilTank）。
@@ -31824,6 +31870,43 @@ function updateMilHeli(dt) {
 
   // ---- 收尾：位置 / 朝向 / 旋翼（任何状态都得转）----
   milHeliPose(dt);
+}
+// 【fix640】六星增援：场上一共 2 架军方直升机 + 2 辆军方坦克。
+// 主实例由原五星逻辑维护；这里只补僚机/僚车（被击落时用僚机顶上），并压住主逻辑的重复刷兵。
+function ensureSixStarSupport() {
+  const heliNow = (milHeli && !milHeli.exploded ? 1 : 0) + milHeliEscorts.length;
+  const tankNow = (milTank && !milTank.exploded ? 1 : 0) + milTankEscorts.length;
+  if (heliNow < 2) {
+    for (let i = heliNow; i < 2; i++) { try { spawnMilHeli(true); } catch (e) {} }
+    milHeliCd = 90;   // 六星只持续 60 秒，冷却期间不会再冒出第 3 架
+  }
+  if (tankNow < 2) {
+    for (let i = tankNow; i < 2; i++) { try { spawnMilTank(true); } catch (e) {} }
+    milTankCd = 90;
+  }
+  try { floatText('六星增援 · 2 架直升机 + 2 辆坦克', '#ff5566'); } catch (e) {}
+}
+function clearSixStarSupport() {
+  for (const h of milHeliEscorts) { try { scene.remove(h.group); } catch (e) {} }
+  milHeliEscorts.length = 0;
+  for (const t of milTankEscorts) {
+    const i = cars.indexOf(t); if (i >= 0) cars.splice(i, 1);
+    try { scene.remove(t.group); } catch (e) {}
+  }
+  milTankEscorts.length = 0;
+}
+// 【fix640】六星僚机：临时把全局指针指向僚机，直接复用上面整套直升机 AI，不重写 140 行逻辑。
+function updateMilHeli(dt) {
+  _updateMilHeliMain(dt);
+  for (let i = milHeliEscorts.length - 1; i >= 0; i--) {
+    const h = milHeliEscorts[i];
+    if (!h || h.exploded) { milHeliEscorts.splice(i, 1); continue; }
+    const _saved = milHeli;
+    milHeli = h;
+    try { _updateMilHeliMain(dt); } catch (e) { console.warn('[sixStarHeli]', e); }
+    if (milHeli !== h) milHeliEscorts.splice(i, 1);   // crash/clear 已把它拿掉
+    milHeli = _saved;
+  }
 }
 function update(dt) {
   // 【fix563·2026-11-22·用户："给玩家操控的人物死亡之后定格1秒的那个从下到上的第三视角的视图，
@@ -32758,14 +32841,16 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     // 注意判的是 milHeli.state，不是"有没有直升机"：一旦 engaged 就恢复计时。
     const _heliHold = (wanted >= 5 - 1e-6) && milHeli && milHeli.state !== 'engaged';
     if (!_heliHold) wantedDecay += dt;
-    // 【fix544】五星 → 四星 100 秒；【fix589】六星（民愤）→ 五星 180 秒，明显更长。
-    const coolStep = (wanted >= 6 - 1e-6) ? 180 : ((wanted >= 5 - 1e-6) ? 100 : 15);
+    // 【fix544】五星 → 四星 100 秒；【fix589】六星（民愤）→ 五星 180 秒；
+    // 【fix640·2026-12-04·用户："把6星减到5星的时间设置为60秒"】六星冷却改为 60 秒。
+    const coolStep = (wanted >= 6 - 1e-6) ? 60 : ((wanted >= 5 - 1e-6) ? 100 : 15);
     if (wantedDecay > coolStep) {
       // wanted 现在可能是半星（撞人/开枪 +0.5），必须夹住下界，否则会掉到负数
       wanted = Math.max(0, wanted - 1); wantedDecay = 0;
-      // 【fix589】六星撑满 180 秒不犯错 → 掉回五星、民愤平息；之后按五星正常节奏继续掉。
+      // 【fix640】六星撑满 60 秒不犯错 → 掉回五星、民愤平息；之后按五星正常节奏继续掉。
       if (civilRage && wanted < 6 - 1e-6) {
         civilRage = false; milHeliKilled = false; milTankKilled = false;
+        try { clearSixStarSupport(); } catch (e) {}   // 【fix640】六星结束撤走僚机僚车
         try { setHint('民愤平息了 —— 你熬过了六星通缉，但仍在五星追捕中'); } catch (e) {}
       }
       // 星级清零：击杀阶梯的计数一并重置
@@ -32808,20 +32893,23 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
   // 重新拉进仇恨（不设时限，一直持续到星级掉到 4 星以下）。基地警卫仍按"基地开枪/动载具"那套走。
   // 【fix589】用户："新增一个 6 星的系统，激起民愤以后消除时间更长，中间不能犯任何错误，
   //   不能撞人、不能杀人。" 双载具被打爆 → 星级从 5 顶到 6，民愤状态等价于六星通缉。
-  //   六星冷却 180 秒（五星是 100）；期间只要再犯事（撞人/杀人/开枪）就把倒计时清零重来。
+  //   六星冷却 60 秒（fix640，原 180；五星是 100）；期间只要再犯事（撞人/杀人/开枪）就把倒计时清零重来。
   if (wanted >= 5 - 1e-6) {
     if (milHeliKilled && milTankKilled && !civilRage) {
       civilRage = true; _civilRageTick = 0;
       wanted = 6; wantedDecay = 0;   // 六星：民愤专属最高档
-      setHint('你已激起民愤（六星）！全城的人都盯上你了 —— 保持 180 秒不撞人、不杀人才能平息。');
+      setHint('你已激起民愤（六星）！全城的人都盯上你了 —— 保持 60 秒不撞人、不杀人才能平息。');
       try { floatText('六星通缉 · 你已激起民愤', '#ff3355'); } catch (e) {}
       try { sfx('siren'); } catch (e) {}
       try { achUnlock('publicEnemy'); } catch (e) {}
+      // 【fix640】六星立刻补足 2 架直升机 + 2 辆坦克（此时主实例多半已被打爆）
+      try { ensureSixStarSupport(); } catch (e) {}
       try { syncForces(); } catch (e) {}
     }
   } else {
     civilRage = false;
     milHeliKilled = false; milTankKilled = false;
+    try { clearSixStarSupport(); } catch (e) {}   // 【fix640】掉出五星立即撤走六星增援
   }
   if (civilRage) {
     _civilRageTick -= dt;
