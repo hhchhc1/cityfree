@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix631-skyline-poster">
+<meta name="cf-build" content="20261204-fix632-dev-panel">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -6001,7 +6001,9 @@ function setDevMode(on) {
     player.stamina = player.maxStamina;   // 【fix176】开发者模式：耐力常满（血量仍和普通模式一样）
     recomputeStats();
     floatText('开发者模式已开启', '#c9a8ff');
-    showOverlay('开发者模式\n\n· 金币：无限（999999）\n· 耐力：常满\n· 生命：和普通模式一样（不会变强）\n\n退出后会把进入前的金币原样还给你。', 6);   // 【fix176】说明写清楚
+    // 【fix632·2026-12-04·用户："开发者模式进入后，文字显示：金币999999，耐力常满就行"】
+    // 原来一段四行说明又长又挡视线，精简成一行核心信息。
+    showOverlay('开发者模式\n\n金币 999999　·　耐力常满', 6);
   } else {
     // 【fix15】退出还原：金币回到进入前的数量（技能等级保留，方便继续看高等级数值）
     // 【fix40 清理】删掉了恒为假的 devModeSpBackup 还原分支（见 4447 行说明）。
@@ -6120,7 +6122,7 @@ function openDevPanel(focus) {
   const ok = document.getElementById('dvOk');
   const exitRow = document.getElementById('dvExitRow');
   if (devMode) {
-    if (desc) desc.textContent = '开发者模式已开启：无限金币、无限技能点，属性可加可减。';
+    if (desc) desc.textContent = '开发者模式已开启：金币 999999、耐力常满，人物属性与普通模式一致。';
     if (inp) inp.style.display = 'none';
     if (ok) ok.style.display = 'none';
     if (exitRow) exitRow.style.display = 'flex';
@@ -30226,8 +30228,8 @@ function drawAvatar() {
 function renderStats() {
   const xpEl = document.getElementById('statsXp'), list = document.getElementById('statsList');
   if (!xpEl || !list) return;
-  xpEl.textContent = '等级 Lv.' + player.level + '　·　技能点 ' + player.skillPoints + '　·　经验 ' + player.xp + '/' + player.xpNeed +
-    (devMode ? '　·　开发者模式（可加可减）' : '');
+  // 【fix632】开发者模式不再在属性面板上做任何特殊标记，和普通模式完全一致
+  xpEl.textContent = '等级 Lv.' + player.level + '　·　技能点 ' + player.skillPoints + '　·　经验 ' + player.xp + '/' + player.xpNeed;
   // 基础数值区
   const base = document.getElementById('statsBase');
   if (base) {
@@ -30268,10 +30270,9 @@ function renderStats() {
   let html = '';
   for (const sk of SKILLS) {
     const cur = player[sk.key] || 0;
-    // Task #11：开发者模式放开 10 点上限，方便核对"加到很高时加成还合不合理"
-    // 【2026-12-02·fix610·用户："开发者模式下这些可以随意加点，不受等级限制，不用技能点"】
-    // 开发者模式 cap 放到 99，且加点不扣技能点（buySkill 里同步处理）。
-    const cap = devMode ? 99 : sk.max;
+    // 【fix632·2026-12-04·用户："开发者模式下的人物属性面板和普通模式保持一致"】
+    // 取消开发者模式的 99 上限，统一用技能自身的 max（和普通模式同一套规则）。
+    const cap = sk.max;
     const maxed = cur >= cap, afford = player.skillPoints > 0 && !maxed;
     const now = skillGain(sk, cur);
     const next = maxed ? 0 : skillGain(sk, cur + 1) - now;
@@ -30291,33 +30292,25 @@ function renderStats() {
     const head = '<div class="st-info"><span class="st-name">' + sk.name + '　' + cur + '/' + cap + '</span>' +
       '<span class="st-desc">' + preview + '</span>' +
       '<span class="st-desc">' + detail + '</span></div>';
-    if (devMode) {
-      // 开发者模式：加 / 减 两个按钮都能点（正常模式只能加，不能退点）
-      html += '<div class="st-row">' + head +
-        '<span class="st-btn ' + (cur > 0 ? '' : 'dis') + '" data-skill="' + sk.key + '" data-act="down">减</span>' +
-        '<span class="st-btn ' + (maxed ? 'dis' : '') + '" data-skill="' + sk.key + '" data-act="up">加</span></div>';
-    } else {
-      html += '<div class="st-row">' + head +
-        '<span class="st-btn ' + (maxed ? 'max' : (afford ? '' : 'dis')) + '" data-skill="' + sk.key + '">' +
-        (maxed ? '已满' : (afford ? '升级' : '缺技能点')) + '</span></div>';
-    }
+    // 【fix632】不再区分开发者模式：统一只显示普通模式的「升级 / 已满 / 缺技能点」按钮
+    html += '<div class="st-row">' + head +
+      '<span class="st-btn ' + (maxed ? 'max' : (afford ? '' : 'dis')) + '" data-skill="' + sk.key + '">' +
+      (maxed ? '已满' : (afford ? '升级' : '缺技能点')) + '</span></div>';
   }
   list.innerHTML = html;
   list.querySelectorAll('[data-skill]').forEach(el => {
     const k = el.getAttribute('data-skill');
     const act = el.getAttribute('data-act');
-    if (devMode && act === 'down') el.addEventListener('click', () => devSkillDown(k));
-    else el.addEventListener('click', () => buySkill(k));
+    el.addEventListener('click', () => buySkill(k));   // 【fix632】不再有「减」按钮
   });
   drawAvatar();
 }
 function buySkill(key) {
   const sk = SKILLS.find(s => s.key === key); if (!sk) return;
-  // Task #11：开发者模式突破 10 点上限（上限 99），好核对高加点时的加成曲线
-  // 【fix610】开发者模式：cap 99、不检查技能点、不扣技能点（用户要求随意加点）
-  const cap = devMode ? 99 : sk.max;
+  // 【fix632】开发者模式与普通模式同一套加点规则：技能自身上限、检查并扣技能点
+  const cap = sk.max;
   if (player[sk.key] >= cap) return;
-  if (!devMode && player.skillPoints <= 0) { setHint('技能点不足，去击杀敌人升级'); return; }
+  if (player.skillPoints <= 0) { setHint('技能点不足，去击杀敌人升级'); return; }
   // 【2026-10-13】加点前先记下"这一行到底会改哪个数值、加完变成多少"。
   // 用户报"我升的是耐力，生命还是会加"—— 数值逻辑本身没串（加耐力 maxHp 恒为 65，
   // 已用探针验证），真正的问题是面板只写"当前 +56% · 下一级 +8%"，
@@ -30325,7 +30318,7 @@ function buySkill(key) {
   // 现在每次加点都用 setHint 明说："耐力上限 2→3　耐力 106 → 111"。
   const _label = SK_OF_LABEL[sk.of] || sk.name;
   const _before = statValueOf(sk.of);
-  if (!devMode) player.skillPoints--;   // 【fix610】开发者模式不扣技能点
+  player.skillPoints--;   // 【fix632】开发者模式也正常扣技能点，与普通模式一致
   player[sk.key]++;
   recomputeStats();
   achUnlock('stronger');       // 【fix507】俺变得更强壮了：第一次用升级点升级属性
