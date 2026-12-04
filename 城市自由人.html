@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix625-boot-poster">
+<meta name="cf-build" content="20261204-fix626-combat-perf">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -25884,6 +25884,7 @@ function attack() {
   // 【足球】比赛进行中：攻击键不再挥拳/开枪，改由 updateSoccer 接管「踢球」，
   // 否则在球场上按攻击键会一边开枪一边踢球，既破坏比赛也容易误伤刚召来的队友。
   if (typeof SOC !== 'undefined' && SOC && SOC.active) return;
+  _combatUntil = performance.now() + 2200;   // 【fix626】开火后 2.2 秒内按战斗负载收紧可见半径
   // 驾驶状态下：直升机/坦克可以射击
   if (state === 'drive' && currentCar) {
     if (currentCar.isHelicopter || currentCar.isTank) {
@@ -26042,7 +26043,48 @@ function inv588MagicDmgMul() {
   // 战场上万花筒和城市里打人用同一套伤害。命中链路（fix606 的枪口→瞄准点斜率）保留不变。
   return 1;
 }
-function inv588MagicHitScan(px, pz, dx, dz, range, muzzleY, slope) {
+// 【fix626·2026-12-04·用户："战斗时帧率不稳，有时候降到个位数。卡住"】
+// 根因：inv588MagicHitScan() 每次调用都全量遍历 residents/cops/cars/traffic/policeCars
+// （约 300 个对象），每条还要 terrainHeight() + hasLineOfSight3D()；万花筒一次齐射 13 条、
+// fireCd 0.09（约 11 次/秒），等于每秒 4 万多次全量扫描，手机 CPU 直接被打爆。
+// 修复：一次齐射先预筛一次射程内候选目标，13 条弹道共用同一份列表，扫描量降到 1/13。
+// 候选只按距离粗筛，命中判定/高度容差/遮挡检测全部保持原样，手感与伤害不变。
+function inv588MagicCandidates(px, pz, range) {
+  const out = [];
+  const add = (o, k, w, cy, air) => {
+    if (!o) return;
+    const dx = o.x - px, dz = o.z - pz;
+    if (dx * dx + dz * dz > (range + 6) * (range + 6)) return;
+    out.push({ o: o, k: k, w: w, cy: cy, air: air });
+  };
+  for (const v of residents) {
+    if (!v.alive) continue;
+    if (invasionActive && !v.isInvader) continue;
+    add(v, 'r', 0.95, terrainHeight(v.x, v.z) + 1.05, false);
+  }
+  for (const c of cops) {
+    if (!c.alive || invasionActive) continue;
+    add(c, 'c', 0.95, terrainHeight(c.x, c.z) + 1.05, false);
+  }
+  for (const v of cars) {
+    if (!v || v.exploded) continue;
+    const cy = (v.group && v.group.position) ? v.group.position.y + 1.2 : terrainHeight(v.x, v.z) + 1.2;
+    add(v, 'car', (v.radius || 1.6) + (v.isHelicopter ? 2.0 : 0.5), cy, !!v.isHelicopter);
+  }
+  for (const v of traffic) {
+    if (!v || v.exploded) continue;
+    add(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2, false);
+  }
+  for (const v of policeCars) {
+    if (!v || v.exploded) continue;
+    add(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2, false);
+  }
+  if (typeof milHeli !== 'undefined' && milHeli && !milHeli.exploded) {
+    add(milHeli, 'heli', 4.8, milHeli.y, true);
+  }
+  return out;
+}
+function inv588MagicHitScan(px, pz, dx, dz, range, muzzleY, slope, cand) {
   const my = (typeof muzzleY === 'number') ? muzzleY : 1.35;
   const sl = (typeof slope === 'number') ? slope : 0;
   let best = null, bd = range;
@@ -26067,32 +26109,11 @@ function inv588MagicHitScan(px, pz, dx, dz, range, muzzleY, slope) {
     }
     bd = t; best = { k: k, o: o, t: t, cy: cy };
   };
-  for (const v of residents) {
-    if (!v.alive) continue;
-    if (invasionActive && !v.isInvader) continue;   // 任务中友军不挡万花筒弹道
-    test(v, 'r', 0.95, terrainHeight(v.x, v.z) + 1.05, false);
-  }
-  for (const c of cops) {
-    if (!c.alive || invasionActive) continue;       // 任务中警察是友军，不挡弹
-    test(c, 'c', 0.95, terrainHeight(c.x, c.z) + 1.05, false);
-  }
-  for (const v of cars) {
-    if (!v || v.exploded) continue;
-    const cy = (v.group && v.group.position) ? v.group.position.y + 1.2 : terrainHeight(v.x, v.z) + 1.2;
-    // 飞碟/直升机：按空中目标扫描，弹道高度跟准星俯仰走。
-    test(v, 'car', (v.radius || 1.6) + (v.isHelicopter ? 2.0 : 0.5), cy, !!v.isHelicopter);
-  }
-  for (const v of traffic) {
-    if (!v || v.exploded) continue;
-    test(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2, false);
-  }
-  for (const v of policeCars) {
-    if (!v || v.exploded) continue;
-    test(v, 'car', (v.radius || 1.6) + 0.5, terrainHeight(v.x, v.z) + 1.2, false);
-  }
-  // 军方直升机是独立对象，不在 cars 里；单独按 3D 空中目标扫描。
-  if (typeof milHeli !== 'undefined' && milHeli && !milHeli.exploded) {
-    test(milHeli, 'heli', 4.8, milHeli.y, true);
+  // 【fix626】优先用齐射级预筛候选；没有候选（外部单独调用）时才退回全量扫描。
+  const list = cand || inv588MagicCandidates(px, pz, range);
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    test(e.o, e.k, e.w, e.cy, e.air);
   }
   return best;
 }
@@ -26174,6 +26195,7 @@ function inv588MagicVolley(w) {
   }
   const aim = aimDirection();
   const px = person.position.x, pz = person.position.z, my = (person.position.y || 0) + 1.35;
+  const _magicCand = inv588MagicCandidates(px, pz, 190);   // 【fix626】一次齐射只预筛一次，13 条弹道共用
   const baseA = Math.atan2(aim.x, aim.z);
   // 【2026-11-30·fix605·用户："万花筒不能打天上的东西，比如直升飞机就打不到"】
   // 原来万花筒只用水平方向 aim.x/aim.z，弹道永远贴在 1.35m，空中目标根本进不了判定。
@@ -26243,7 +26265,7 @@ function inv588MagicVolley(w) {
     let travel = sp.r * (0.82 + Math.random() * 0.18);
     // 【fix599】不再只扫 INVADERS：统一扫描人/警察/车/敌方坦克/飞碟。
     // 【fix605】带上枪口高度和俯仰斜率，空中目标/越战壕射击都走 3D 弹道。
-    const hit = inv588MagicHitScan(px, pz, dx, dz, travel, my, magicSlope);
+    const hit = inv588MagicHitScan(px, pz, dx, dz, travel, my, magicSlope, _magicCand);
     const hd = hit ? hit.t : travel;
     const tx = hit ? hit.o.x : px + dx * travel;
     const tz = hit ? hit.o.z : pz + dz * travel;
@@ -34335,9 +34357,20 @@ var _cpuEco = (typeof _cpuEco === 'undefined') ? 0 : _cpuEco;   // 0=正常 / 1=
 // 现在 0.92/0.86 基本看不出来，只作为最后手段。
 // 【fix569】自动省电从 0.86 再收到 0.72（人 216m / 车 288m），手动低画质 0.56（人 168m / 车 224m）。
 // 之前 0.86 几乎没减少 draw call，玩家自然感觉"降质了还是卡"。
+// 【fix626】战斗高负载判定：入侵战场、3 星以上通缉、或玩家正在开火（attack() 每次续期）。
+// 只在手机上用于收紧可见半径，桌面保持原样，避免影响观感。
+var _combatUntil = 0;
+function combatHeavy() {
+  if (typeof invasionActive !== 'undefined' && invasionActive) return true;
+  if (typeof wanted !== 'undefined' && wanted >= 3) return true;
+  return performance.now() < _combatUntil;
+}
 function ecoCullScale() {
   const e = perfEco();
-  return e >= 3 ? 0.56 : (e >= 2 ? 0.72 : (e === 1 ? 0.92 : 1));
+  const base = e >= 3 ? 0.56 : (e >= 2 ? 0.72 : (e === 1 ? 0.92 : 1));
+  // 战斗时再收一档：人 300→234m、车 400→312m（在夜雾里肉眼几乎看不出），draw call 明显下降。
+  if (isMobile && combatHeavy()) return base * 0.78;
+  return base;
 }
 // 省电模式下允许像素比再往下探一点，但**绝不下探到 0.62**：
 // 实测降到 0.62 帧率并没有变好（瓶颈不在填充率），只换来一片模糊。
@@ -34368,29 +34401,33 @@ function updateAutoQuality() {
   //   而帧率一点没变好（说明瓶颈不在填充率），玩家只看到"又糊、人走近才出现"。
   // 现在：**只有真的低于 28fps 才降质**；回到 34fps 就升回来。
   // 中间 28~34fps 是缓冲带，不动作 —— 避免在临界点反复横跳。
-  if (fps < 28) {
+  // 【fix626】战斗短促且掉帧极深，旧逻辑要连续 3 秒 <28fps 才降质，往往还没动手战斗已经卡完了。
+  // 现在 <30fps 连续 2 秒就降，Severe(<18fps) 一步到底并直接进省电档。
+  if (fps < 30) {
     _qBad++; _qGood = 0;
-    if (_qBad >= 3) {          // 连续 3 个 1 秒窗都低于 28fps 才动手（偶发掉帧不降质）
+    if (_qBad >= 2) {          // 连续 2 个 1 秒窗低于 30fps 就动手
       const prMin = ecoPixelMin();
       if (pixelRatio > prMin + 0.01) {
         // 【fix569】renderer.setPixelRatio() 会重建 WebGL  drawing buffer，手机上单次就能卡 100~300ms。
         // 旧逻辑每次只降 0.12、冷却 4 秒 → 从 1.25 掉到 0.9 要连续重建 3 次，玩家感觉就是"一卡一卡的"。
         // 现在 Severe（<16fps）一步到底；【fix570】普通掉帧 0.18 → 0.14：
         // 既然下限已经抬到 1.0，就不必一掉帧先砍一大块清晰度，优先靠同时推进的 CPU 省电档保帧率。
-        const target = Math.max(prMin, pixelRatio - (fps < 16 ? 0.5 : 0.14));
+        const target = Math.max(prMin, pixelRatio - (fps < 18 ? 0.55 : 0.2));
         pixelRatio = target;
         try { renderer.setPixelRatio(pixelRatio); } catch (e) {}
-        if (_cpuEco < 2) _cpuEco++;
-        _qBad = 0; _qSharp = 0; _qCooldownUntil = now + 9000;
+        if (fps < 18) _cpuEco = Math.min(2, _cpuEco + 2); else if (_cpuEco < 2) _cpuEco++;
+        _qBad = 0; _qSharp = 0; _qCooldownUntil = now + 5000;
         try { setHint('帧率偏低，已降低分辨率并减少同屏对象'); } catch (e) {}
       } else if (_cpuEco < 2) {
         // 分辨率已经到底了还在卡 → 进入省电模式：收窄远景 + 减少 AI/粒子/灯光
         _cpuEco++;
-        _qBad = 0; _qCooldownUntil = now + 7000;
+        _qBad = 0; _qCooldownUntil = now + 4000;
         try { setHint(_cpuEco === 1 ? '已开启「省电模式」：减少同屏对象以保帧率' : '已开启「省电模式」：进一步减负'); } catch (e) {}
       }
     }
   } else if (fps >= 34) {      // 回到 34fps 就升回来（原来要 55fps，机器永远够不到）
+    // 【fix626】战斗中不升质：刚降下来又爬回去会造成反复卡顿
+    if (combatHeavy()) { _qGood = 0; _qSharp = 0; return; }
     _qGood++; _qBad = 0;
     // 【fix567】跑得很快且分辨率已经顶到上限 → 把上限往上抬一档。
     // 手机上 dpr 普遍 2.5~3，1.25 只相当于物理像素的 40%，看着确实糊；
