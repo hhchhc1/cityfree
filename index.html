@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix635-magic-kill">
+<meta name="cf-build" content="20261204-fix636-magic-shop-dev">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -21058,6 +21058,10 @@ function buildShopData() {
   // 武器
   SHOP_CATS[0].items = [];
   for (const key in WEAPONS) {
+    // 【fix636·2026-12-04·用户："把这个武器弄成只有开发者模式才能在商店显示"】
+    // 奇袭万花筒是开发者/战场专属武器，普通模式商店里不再出现；
+    // 已经合成永久版的玩家不受影响（ownedWeapons 保留，背包里仍可装备）。
+    if (key === 'magic' && !isDevOn()) continue;
     const w = WEAPONS[key];
     const owned = ownedWeapons.includes(key);
     const equipped = currentWeapon === key;
