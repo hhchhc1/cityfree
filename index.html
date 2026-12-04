@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix628-night-battle-light">
+<meta name="cf-build" content="20261204-fix629-pole-flicker">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -5826,7 +5826,8 @@ function buildPlayerHome() {
   }
   // 车道两侧的路灯柱（这是玩家自家院子里的装饰灯，不是主城路灯）
   for (const sx of [-1, 1]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 3.2, 8), new THREE.MeshLambertMaterial({ color: 0x3a3a3a }));
+    // 【fix629】前庭灯柱同样改用固定色 Basic：夜里被路灯点光源轮流照亮时会明暗跳变，看着像闪烁。
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 3.2, 8), new THREE.MeshBasicMaterial({ color: 0x3a3a3a }));
     post.position.set(-90 + sx * 6.6, gy + 1.6, -56.2); scene.add(post);
     const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff2c2 }));
     lamp.position.set(-90 + sx * 6.6, gy + 3.25, -56.2); scene.add(lamp);
@@ -11936,12 +11937,19 @@ const streetLightPool = [];   // 复用的点光源（只给玩家附近最近�
 // fix566 把地皮扩到 17×12 之后， intersection 路灯正好落进主楼/车库/前庭里，
 // 从室内看就是一根黑灯杆戳在客厅中间。这里在生成阶段直接跳过整块地皮。
 function inPlayerHomeLot(x, z) {
-  return (x > -116 && x < -94 && z > -76 && z < -62) ||   // 主楼（含紧贴西北角的一根）
-         (x > -96 && x < -84 && z > -75 && z < -65) ||     // 车库
-         (x > -113 && x < -84 && z > -63 && z < -55);      // 前庭 + 车道
+  // 【fix629】各边再外扩 1.5m：原来灯杆只要落在边界外一点点，杆子就会贴着墙根/门口，
+  // 夜里被灯池轮流照亮时明暗跳变，从室内看就是"房子里的杆一直在闪"。
+  return (x > -117.5 && x < -92.5 && z > -77.5 && z < -60.5) ||   // 主楼
+         (x > -97.5 && x < -82.5 && z > -76.5 && z < -63.5) ||     // 车库
+         (x > -114.5 && x < -82.5 && z > -64.5 && z < -53.5);      // 前庭 + 车道
 }
 (function addStreetLights() {
-  const lightMat = new THREE.MeshLambertMaterial({ color: 0x555555 });
+  // 【fix629·2026-12-04·用户："这个房子里的这个东西还在闪烁"】
+  // 根因：灯杆是 Lambert 材质，只吃光照；updateStreetLights 的 4 盏点光源每 2 帧按
+  // "最近几盏"重新分配，玩家一移动灯杆被照亮的强度就跳变，看上去一直在闪。
+  // 灯罩/光晕 fix612 已经做了迟滞，灯杆没有。修复：灯杆改用固定色 Basic 材质，
+  // 不再受点光源切换影响；灯杆本来就是深灰细杆，视觉上几乎看不出差别。
+  const lightMat = new THREE.MeshBasicMaterial({ color: 0x555555 });
   const glowMat = new THREE.MeshBasicMaterial({ color: 0xffee88 });
   lampGlowMat = glowMat;
   // 地面光斑贴图：中心最亮、边缘透明的径向渐变 —— 站在灯下很亮，走开几步就暗下去
