@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix629-pole-flicker">
+<meta name="cf-build" content="20261204-fix630-car-side-flicker">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -4894,9 +4894,13 @@ function makeCar(kind, color, withDriver) {
   const doorMat = kind === 'cop' ? M.trim : paint;
 
   function addDoors(z, h, len, yBase) {
+    // 【fix630·2026-12-04·用户："这2种车的这里也在闪烁"（红框标在车门下沿/侧裙）】
+    // 根因：车门板厚 0.05、中心只外移 0.015，有一半嵌进车身（车身侧面正好在 W/2），
+    // 车门外表面和车身侧面共面抢深度 → 侧面一条横向区域一直闪。
+    // 修复：整扇门外移到车身表面之外（中心 W/2+0.04，内表面 W/2+0.015），彻底不重叠。
     for (const side of [-1, 1]) {
       const pivot = new THREE.Group();
-      pivot.position.set(side * (W / 2 + 0.015), yBase, z + len / 2);
+      pivot.position.set(side * (W / 2 + 0.04), yBase, z + len / 2);
       g.add(pivot);
       const panel = new THREE.Mesh(new THREE.BoxGeometry(0.05, h, len), doorMat);
       panel.position.set(0, 0, -len / 2);
@@ -5130,18 +5134,20 @@ function makeCar(kind, color, withDriver) {
       box(0.16, 0.05, 0.06, M.trim, side * (W / 2 + 0.07), beltY + 0.20, mirZ);
       box(0.10, 0.13, 0.19, paint, side * (W / 2 + 0.16), beltY + 0.26, mirZ);
       box(0.02, 0.10, 0.15, M.glass, side * (W / 2 + 0.215), beltY + 0.26, mirZ);
+      // 【fix630】所有侧贴片统一外移到车身表面之外：原来中心只在 W/2±0.01，
+      // box 有一半厚度嵌进车身，和车身侧面严格共面，任何角度都在抢深度（红框那条横闪）。
       // 门把手（镀铬，前一后一）
-      box(0.06, 0.05, 0.22, M.chrome, side * (W / 2 + 0.02), beltY - 0.20, doorZ + doorLen * 0.30);
-      box(0.06, 0.05, 0.22, M.chrome, side * (W / 2 + 0.02), beltY - 0.20, doorZ - doorLen * 0.62);
-      // 门缝（前后各一道竖线）
-      for (const sz of [doorZ + doorLen * 0.52, doorZ - doorLen * 0.50]) box(0.04, doorH * 0.94, 0.035, M.trim, side * (W / 2 + 0.005), offY + 0.30 + doorH * 0.47, sz);
+      box(0.06, 0.05, 0.22, M.chrome, side * (W / 2 + 0.075), beltY - 0.20, doorZ + doorLen * 0.30);
+      box(0.06, 0.05, 0.22, M.chrome, side * (W / 2 + 0.075), beltY - 0.20, doorZ - doorLen * 0.62);
+      // 门缝（前后各一道竖线，贴在门外表面）
+      for (const sz of [doorZ + doorLen * 0.52, doorZ - doorLen * 0.50]) box(0.04, doorH * 0.94, 0.035, M.trim, side * (W / 2 + 0.07), offY + 0.30 + doorH * 0.47, sz);
       // 侧转向灯（前翼子板，琥珀色）
-      box(0.05, 0.055, 0.11, M.amber, side * (W / 2 + 0.008), beltY - 0.02, nose[0] - 1.45);
+      box(0.05, 0.055, 0.11, M.amber, side * (W / 2 + 0.035), beltY - 0.02, nose[0] - 1.45);
       // 防擦条 + 侧裙
-      box(0.06, 0.12, L * 0.6, M.trim, side * (W / 2 + 0.01), offY + 0.10, 0);
-      box(0.05, 0.10, L * 0.52, M.mud, side * (W / 2 - 0.01), offY + 0.02, 0);
+      box(0.06, 0.12, L * 0.6, M.trim, side * (W / 2 + 0.045), offY + 0.10, 0);
+      box(0.05, 0.10, L * 0.52, M.mud, side * (W / 2 + 0.035), offY + 0.02, 0);
       // 后轮挡泥板
-      box(0.06, 0.22, 0.30, M.mud, side * (W / 2 + 0.01), offY - 0.12, -S.wb / 2 - 0.45);
+      box(0.06, 0.22, 0.30, M.mud, side * (W / 2 + 0.045), offY - 0.12, -S.wb / 2 - 0.45);
     }
     // 车顶天线 / 鲨鱼鳍
     box(0.05, 0.13, 0.22, paintDark, 0, roofY + 0.07, tail[0] + 0.55);
