@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix640-sixstar-support">
+<meta name="cf-build" content="20261204-fix641-tank-map-flag">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -29836,6 +29836,20 @@ function drawMinimap() {
   if (wanted >= 1) for (const c of cops) if (c.alive) dot(c.x, c.z, '#5aa8ff', 3);
   const flash = (Math.floor(performance.now() / 240) % 2) === 0;
   for (const pc of policeCars) dot(pc.x, pc.z, flash ? '#66ddff' : '#3a6fff', 4);
+  // 【fix641】军方坦克出动时在小地图上醒目标注（含六星僚车），和普通蓝车点区分开
+  for (const tk of [milTank].concat(milTankEscorts)) {
+    if (!tk || tk.exploded) continue;
+    const dx = tk.x - px, dz = tk.z - pz;
+    if (dx * dx + dz * dz > R * R) continue;
+    mctx.save();
+    mctx.translate(S / 2 + dx * s, S / 2 + dz * s);
+    mctx.rotate(tk.angle || 0);
+    mctx.shadowColor = '#4f9cff'; mctx.shadowBlur = 10;
+    mctx.fillStyle = '#3a86ff'; mctx.strokeStyle = '#eaf3ff'; mctx.lineWidth = 1.2;
+    mctx.fillRect(-4, -4, 8, 8); mctx.strokeRect(-4, -4, 8, 8);
+    mctx.fillStyle = '#ffffff'; mctx.fillRect(-1, -7, 2, 4);   // 炮口朝向
+    mctx.restore();
+  }
   // 朝向扇形
   const ang = (state === 'drive' && currentCar) ? currentCar.angle : personAngle.v;
   const fx = Math.sin(ang), fz = Math.cos(ang);
@@ -30183,6 +30197,21 @@ function drawFullMap() {
   ctx.fillStyle = '#5aa8ff';
   for (const c of cops) if (c.alive) { ctx.beginPath(); ctx.arc(X(c.x), Y(c.z), 3, 0, 7); ctx.fill(); }
   for (const pc of policeCars) { ctx.beginPath(); ctx.arc(X(pc.x), Y(pc.z), 4, 0, 7); ctx.fill(); }
+  // 【fix641】军方坦克（含六星僚车）在大地图上单独标注"坦"，出动了就看得见
+  for (const tk of [milTank].concat(milTankEscorts)) {
+    if (!tk || tk.exploded) continue;
+    const tx2 = X(tk.x), ty2 = Y(tk.z);
+    if (tx2 < -20 || tx2 > W + 20 || ty2 < -20 || ty2 > H + 20) continue;
+    ctx.save();
+    ctx.shadowColor = '#4f9cff'; ctx.shadowBlur = 12;
+    ctx.fillStyle = '#3a86ff'; ctx.strokeStyle = '#eaf3ff'; ctx.lineWidth = 1.5;
+    ctx.fillRect(tx2 - 8, ty2 - 8, 16, 16); ctx.strokeRect(tx2 - 8, ty2 - 8, 16, 16);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('坦', tx2, ty2 + 1);
+    ctx.restore();
+  }
   // 玩家白点 + 朝向扇形
   const px = (state === 'drive' && currentCar) ? currentCar.x : person.position.x;
   const pz = (state === 'drive' && currentCar) ? currentCar.z : person.position.z;
@@ -31107,18 +31136,23 @@ function playerInHeliNow() {
 // 【fix558·2026-11-22】五星军方坦克插一面蓝旗（和玩家那辆军用坦克区分开）
 function addTankBlueFlag(g) {
   try {
+    // 【fix641·2026-12-04·用户："坦克上面的蓝色的旗子加大加高加亮"】
+    // 旗杆 1.7→3.0、旗面 0.95×0.58→1.8×1.1，布料改成自发光更亮的蓝，
+    // 夜里/逆光也能一眼认出是军方坦克（玩家那辆没有这面旗）。
     const T = g.userData.turret || g;
-    const poleM = new THREE.MeshLambertMaterial({ color: 0x9aa0a6 });
-    const clothM = new THREE.MeshLambertMaterial({ color: 0x2f6bff, emissive: 0x0a1a44, side: THREE.DoubleSide });
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.7, 6), poleM);
-    pole.position.set(-1.05, 1.35, -1.25);
+    const poleM = new THREE.MeshLambertMaterial({ color: 0xb6bec8, emissive: 0x222a33 });
+    const clothM = new THREE.MeshLambertMaterial({
+      color: 0x4f9cff, emissive: 0x2f6bff, emissiveIntensity: 0.9, side: THREE.DoubleSide
+    });
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 3.0, 8), poleM);
+    pole.position.set(-1.05, 2.1, -1.25);   // 杆底 0.6 / 杆顶 3.6
     T.add(pole);
-    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.58), clothM);
-    cloth.position.set(-1.05, 1.85, -1.62);
+    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.1), clothM);
+    cloth.position.set(-1.05, 2.95, -2.15);   // 贴着旗杆向后展开，不穿模
     cloth.rotation.y = Math.PI / 2;
     T.add(cloth);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), poleM);
-    knob.position.set(-1.05, 2.2, -1.25);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), poleM);
+    knob.position.set(-1.05, 3.65, -1.25);
     T.add(knob);
   } catch (e) {}
 }
