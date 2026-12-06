@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261207-fix647-boot-grapple">
+<meta name="cf-build" content="20261207-fix648-city-heli-dmg">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -2696,7 +2696,7 @@ var _lightColorTmp = new THREE.Color();
 })();
 
 // 建筑（玻璃幕墙高楼，窗户用 canvas 贴图）
-function makeBuildingTexture(style) {
+function _makeBuildingTextureBody(style) {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 192;
   const ctx = c.getContext('2d');
@@ -2719,7 +2719,10 @@ function makeBuildingTexture(style) {
     blueglass: ['#2f5f8f', '#2a5680', '#37699b', '#244b72'],  // 深蓝反光玻璃（商务塔）
     brutal:   ['#8d8d88', '#82827d', '#98988f', '#77776f'],   // 粗野混凝土（外露梁柱）
     victorian: ['#e0d3b0', '#d6c8a2', '#e8dcbc', '#cbba90'],  // 维多利亚砖石（拱窗+线脚）
-    green:    ['#4a6b45', '#42603d', '#52764c', '#3a5636']    // 垂直绿化（阳台爬藤）
+    green:    ['#4a6b45', '#42603d', '#52764c', '#3a5636'],   // 垂直绿化（阳台爬藤）
+    // 【fix647·2026-12-06·用户："楼房样式来来回回就是这几种，太单一"】再加两种辨识度高的外立面
+    artdeco:  ['#d9cdb4', '#cfc2a6', '#e2d7c0', '#c4b699'],   // 装饰艺术：米色石材 + 竖向壁柱 + 金属线脚
+    grid:     ['#e9edf1', '#dfe4ea', '#f2f5f8', '#d3dae1']    // 白色框架 + 深色玻璃幕墙（现代办公）
   };
   const wall = palettes[style];
   ctx.fillStyle = wall[Math.floor(Math.random() * wall.length)]; ctx.fillRect(0, 0, 128, 192);
@@ -2929,6 +2932,37 @@ function makeBuildingTexture(style) {
     ctx.fillStyle = 'rgba(50,58,64,0.95)'; ctx.fillRect(0, 120, 128, 4);
     for (let x = 8; x < 128; x += 20) for (let y = 16; y < 40; y += 12) pane(x, y, 14, 8, Math.random() < 0.3);
     ctx.fillStyle = 'rgba(30,34,38,0.85)'; ctx.fillRect(38, 150, 52, 42);
+  } else if (style === 'artdeco') {
+    // 【fix647】装饰艺术（Art Deco）：米色石材墙 + 竖向壁柱 + 阶梯收分的窗洞 + 深色金属线脚
+    for (let x = 0; x < 128; x += 26) {
+      ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.fillRect(x + 2, 0, 6, 192);   // 壁柱受光面
+      ctx.fillStyle = 'rgba(0,0,0,0.10)'; ctx.fillRect(x + 8, 0, 2, 192);         // 壁柱阴影缝
+    }
+    for (let y = 10; y < 150; y += 22) {
+      const inset = Math.min(8, Math.floor(y / 22));      // 越往上窗洞越窄：阶梯收分
+      for (let x = 12 + inset; x < 116 - inset; x += 26) pane(x, y, 14, 15, Math.random() < 0.26);
+      ctx.fillStyle = 'rgba(60,52,40,0.35)'; ctx.fillRect(0, y + 18, 128, 1);      // 横向线脚
+    }
+    ctx.fillStyle = 'rgba(196,164,96,0.55)'; ctx.fillRect(0, 0, 128, 5);           // 顶部金属饰带
+    ctx.fillStyle = 'rgba(196,164,96,0.35)'; ctx.fillRect(0, 150, 128, 3);
+    door(52, 24, 44);
+  } else if (style === 'grid') {
+    // 【fix647】白色框架 + 深色玻璃：规则的方格幕墙，白天反光、夜里成片亮灯
+    ctx.fillStyle = '#2b3947'; ctx.fillRect(0, 0, 128, 192);                       // 深色玻璃底
+    for (let y = 0; y < 192; y += 16) {
+      for (let x = 0; x < 128; x += 16) {
+        const lit = Math.random() < 0.22;
+        const g1 = ctx.createLinearGradient(x, y, x + 16, y + 16);
+        if (lit) { g1.addColorStop(0, '#fff2c8'); g1.addColorStop(1, '#d9a13c'); }
+        else { g1.addColorStop(0, '#6f8ea6'); g1.addColorStop(1, '#33506a'); }
+        ctx.fillStyle = g1; ctx.fillRect(x + 2, y + 2, 12, 12);
+      }
+    }
+    ctx.strokeStyle = 'rgba(238,242,246,0.92)'; ctx.lineWidth = 2;                  // 白色框架
+    for (let y = 0; y <= 192; y += 16) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(128, y); ctx.stroke(); }
+    for (let x = 0; x <= 128; x += 16) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 192); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(238,242,246,0.95)'; ctx.fillRect(0, 0, 128, 4);
+    ctx.fillStyle = 'rgba(30,38,46,0.9)'; ctx.fillRect(48, 156, 32, 36);
   } else {
     // 木屋：横向木板 + 木窗框 + 大门
     for (let y = 0; y < 192; y += 10) {
@@ -2945,12 +2979,27 @@ function makeBuildingTexture(style) {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   return tex;
 }
+// 【fix647·2026-12-06·用户："再更新一下主城区的楼房样式外观，来来回回就是这几种，不够美观，太单一"】
+// 根因之一：贴图缓存键只有 style，同风格的楼共用**同一张**贴图 —— 整条街的砖楼窗格亮灯位置一模一样，
+// 看起来就是复制粘贴。这里给每种风格再加 3 个"变体"：用固定种子的伪随机重跑一遍绘制，
+// 让同风格的楼在窗格亮灯、色板深浅、细节密度上各不相同，同时保持确定性（同一变体永远同一张图）。
+// ⚠️ 只在生成贴图的这一小段临时接管 Math.random，同步执行完立刻还原，不影响其它逻辑。
+function makeBuildingTexture(style, variant) {
+  const v = variant | 0;
+  if (!v) return _makeBuildingTextureBody(style);
+  const _rndBak = Math.random;
+  let _seed = ((style.charCodeAt(0) * 2654435761) ^ (style.charCodeAt(style.length - 1) * 40503) ^ (v * 2246822519)) >>> 0;
+  if (!_seed) _seed = 12345;
+  Math.random = function () { _seed = (Math.imul(_seed, 1664525) + 1013904223) >>> 0; return _seed / 4294967296; };
+  try { return _makeBuildingTextureBody(style); } finally { Math.random = _rndBak; }
+}
 const buildingTextureCache = new Map();
-function getBuildingTexture(style, repeatX, repeatY) {
-  const key = style + ':' + repeatX + ':' + repeatY;
+function getBuildingTexture(style, repeatX, repeatY, variant) {
+  const v = variant | 0;
+  const key = style + ':' + repeatX + ':' + repeatY + ':' + v;
   let tex = buildingTextureCache.get(key);
   if (!tex) {
-    tex = makeBuildingTexture(style);
+    tex = makeBuildingTexture(style, v);
     tex.repeat.set(repeatX, repeatY);
     buildingTextureCache.set(key, tex);
   }
@@ -2962,9 +3011,11 @@ function getBuildingTexture(style, repeatX, repeatY) {
 // 几百栋楼就变成几百次绘制调用，这是"场景基准近 700 次调用"的最大来源。
 // 现在平铺次数改由几何体 UV 承担（uvBox），材质只按 style 复用，同风格的楼真正合并成一批。
 const _buildingMatCache = new Map();
-function buildingBodyMaterial(style) {
-  let m = _buildingMatCache.get(style);
-  if (!m) { m = new THREE.MeshLambertMaterial({ map: getBuildingTexture(style, 1, 1) }); _buildingMatCache.set(style, m); }
+function buildingBodyMaterial(style, variant) {
+  const v = variant | 0;
+  const key = style + '|' + v;
+  let m = _buildingMatCache.get(key);
+  if (!m) { m = new THREE.MeshLambertMaterial({ map: getBuildingTexture(style, 1, 1, v) }); _buildingMatCache.set(key, m); }
   return m;
 }
 // 生成一个"把贴图平铺 rx×ry 次"烘焙进 UV 的盒子（贴图 wrap 必须是 RepeatWrapping）
@@ -3037,6 +3088,70 @@ function addGableRoof(x, gy, z, w, d, h) {
   }
   const chim = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.0, 0.5), chimM);
   chim.position.set(x + w * 0.2, gy + h + 0.5, z); scene.add(chim);
+}
+
+// 【fix647·2026-12-06·用户："楼房样式来来回回就是这几种，不够美观，太单一"】
+// 楼顶细节：水箱 / 空调机组 / 楼梯间 / 天线 / 屋顶花园 / 女儿墙栏杆。
+// 以前只有摩天楼和居民楼有零星屋顶配件，大部分楼顶是光板 —— 从天上看（直升机视角）
+// 一片片平顶盒子，非常单调。这里按随机组合给中低层楼加配件。
+// ⚠️ 全部使用模块级共享材质（BLD_M_* / treeCrownMat），batchStaticScene 会把它们
+//    并进同材质的静态批次，**不增加 draw call**。
+function addRoofProps(x, gy, z, w, d, h) {
+  const topY = gy + h;
+  window.__ROOF_PROPS_N = (window.__ROOF_PROPS_N || 0) + 1;   // 调试计数：确认屋顶细节真的生成了
+  // 女儿墙栏杆：一半的楼有，勾出屋顶轮廓
+  if (Math.random() < 0.55 && w > 6 && d > 6) {
+    const railH = 0.55, t = 0.09;
+    const put = (bw, bd, ox, oz) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(bw, railH, bd), BLD_M_RAIL);
+      m.position.set(x + ox, topY + railH / 2, z + oz); scene.add(m);
+    };
+    put(w * 0.96, t, 0, d * 0.48);
+    put(w * 0.96, t, 0, -d * 0.48);
+    put(t, d * 0.96, w * 0.48, 0);
+    put(t, d * 0.96, -w * 0.48, 0);
+  }
+  const n = 1 + ((Math.random() * 3) | 0);
+  for (let i = 0; i < n; i++) {
+    const pick = Math.random();
+    const ox = (Math.random() - 0.5) * Math.max(0, w - 2.6);
+    const oz = (Math.random() - 0.5) * Math.max(0, d - 2.6);
+    if (pick < 0.26) {
+      // 水箱（带支腿）
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 1.5, 10), BLD_M_TANK);
+      tank.position.set(x + ox, topY + 1.2, z + oz); scene.add(tank);
+      for (const sg of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), BLD_M_STEEL);
+        leg.position.set(x + ox + sg * 0.5, topY + 0.25, z + oz); scene.add(leg);
+      }
+      buildings.push({ minX: x + ox - 0.85, maxX: x + ox + 0.85, minZ: z + oz - 0.85, maxZ: z + oz + 0.85, bottom: topY, top: topY + 1.95 });
+    } else if (pick < 0.52) {
+      // 空调机组：2~3 台并排
+      const cnt = 2 + ((Math.random() * 2) | 0);
+      for (let k = 0; k < cnt; k++) {
+        const ac = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.6, 0.7), BLD_M_STEEL);
+        ac.position.set(x + ox + (k % 2) * 1.0, topY + 0.3, z + oz + Math.floor(k / 2) * 0.85);
+        scene.add(ac);
+      }
+    } else if (pick < 0.72) {
+      // 楼梯间出屋面
+      const hut = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.3, 2.0), BLD_M_MECH);
+      hut.position.set(x + ox, topY + 1.15, z + oz); scene.add(hut);
+      buildings.push({ minX: x + ox - 1.1, maxX: x + ox + 1.1, minZ: z + oz - 1.0, maxZ: z + oz + 1.0, bottom: topY, top: topY + 2.3 });
+    } else if (pick < 0.88) {
+      // 天线杆
+      const ant = new THREE.Mesh(new THREE.BoxGeometry(0.1, 3.2, 0.1), BLD_M_ANT);
+      ant.position.set(x + ox, topY + 1.6, z + oz); scene.add(ant);
+    } else {
+      // 屋顶花园：几丛灌木
+      for (let k = 0; k < 3; k++) {
+        const bush = new THREE.Mesh(treeCrownGeo, treeCrownMat);
+        bush.scale.setScalar(0.32 + Math.random() * 0.22);
+        bush.position.set(x + ox + (Math.random() - 0.5) * 1.8, topY + 0.3, z + oz + (Math.random() - 0.5) * 1.8);
+        scene.add(bush);
+      }
+    }
+  }
 }
 
 // ===== 【fix42】建筑装饰件的共享材质 =====
@@ -3172,7 +3287,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
     } else if (tier < 0.32) {
       // —— 板式办公楼：宽而薄 + 横向长条窗 ——
       kind = 'slab';
-      style = ['brutal', 'blueglass', 'marble', 'panel'][Math.random() * 4 | 0];
+      style = ['brutal', 'blueglass', 'marble', 'panel', 'grid', 'artdeco'][Math.random() * 6 | 0];
       w = 20 + Math.random() * 9; d = 9 + Math.random() * 4; h = 14 + Math.random() * 16;
     } else if (tier < 0.58) {
       // —— 居民楼：老砖 / 涂料 / 混凝土 / 维多利亚 / 大理石 / 垂直绿化 / 陶土 ——
@@ -3187,7 +3302,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
     } else if (tier < 0.80) {
       // —— 转角楼：体量方正 + 切角门面 ——
       kind = 'corner';
-      style = ['marble', 'brutal', 'shop', 'concrete'][Math.random() * 4 | 0];
+      style = ['marble', 'brutal', 'shop', 'concrete', 'artdeco', 'grid'][Math.random() * 6 | 0];
       w = 14 + Math.random() * 5; d = 14 + Math.random() * 5; h = 9 + Math.random() * 8;
     } else {
       // —— 小房子：商铺 / 木屋 / 砖房 / 石屋 / 陶土 ——
@@ -3244,10 +3359,12 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
     // twin / round 自带更贴合形状的碰撞盒（塔 / 圆柱），不要再 push 默认的方形主体盒；
     // row 没有单独的单元碰撞盒，所以它的整体碰撞盒要保留。
     const skipBodyCollider = (kind === 'twin' || kind === 'round');
+    // 【fix647】每栋楼随机挑一个贴图变体（0~2），同风格的楼不再共用同一张图
+    const bv = (Math.random() * 3) | 0;
     if (!skipBodyMesh) {
       const body = new THREE.Mesh(
         uvBox(w, h, d, Math.max(1, Math.min(4, Math.round(w / 7))), Math.max(1, Math.min(6, Math.round(h / 12)))),
-        buildingBodyMaterial(style));
+        buildingBodyMaterial(style, bv));
       body.position.set(bx, gy + h / 2, bz); scene.add(body);
     }
     if (kind === 'sky') {
@@ -3287,7 +3404,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
       const w2 = w * 0.62, d2 = d * 0.62, h2 = h * 0.36;
       const up = new THREE.Mesh(
         uvBox(w2, h2, d2, Math.max(1, Math.min(4, Math.round(w2 / 7))), Math.max(1, Math.min(6, Math.round(h2 / 12)))),
-        buildingBodyMaterial(style));
+        buildingBodyMaterial(style, bv));
       up.position.set(bx, gy + h + h2 / 2 + 0.03, bz); scene.add(up);
       const slabM = BLD_M_TRIM;
       const par = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.55, d + 0.6), slabM);
@@ -3302,7 +3419,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
     } else if (kind === 'round') {
       // —— 圆柱塔：整栋圆柱（外立面贴图按角度铺开），顶部檐口圈 + 设备层 + 天线 ——
       const r0 = Math.min(w, d) / 2;
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r0, r0 * 1.05, h, 20, 1), buildingBodyMaterial(style));
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r0, r0 * 1.05, h, 20, 1), buildingBodyMaterial(style, bv));
       cyl.position.set(bx, gy + h / 2, bz); scene.add(cyl);
       const ringM = BLD_M_STEEL;
       const ring = new THREE.Mesh(new THREE.CylinderGeometry(r0 * 1.12, r0 * 1.12, 0.5, 20), ringM);
@@ -3319,7 +3436,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
         const tx2 = bx + sx * gap / 2;
         const t = new THREE.Mesh(
           uvBox(gw, h, d, Math.max(1, Math.min(3, Math.round(gw / 7))), Math.max(1, Math.min(6, Math.round(h / 12)))),
-          buildingBodyMaterial(style));
+          buildingBodyMaterial(style, bv));
         t.position.set(tx2, gy + h / 2, bz); scene.add(t);
         buildings.push({ minX: tx2 - gw / 2, maxX: tx2 + gw / 2, minZ: bz - d / 2, maxZ: bz + d / 2, bottom: gy, top: gy + h });
       }
@@ -3348,7 +3465,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
         const uh = h * (0.86 + Math.random() * 0.26);
         const u = new THREE.Mesh(
           uvBox(uw * 0.97, uh, d, Math.max(1, Math.min(3, Math.round(uw / 7))), Math.max(1, Math.min(5, Math.round(uh / 12)))),
-          buildingBodyMaterial(style));
+          buildingBodyMaterial(style, bv));
         u.position.set(ux, gy + uh / 2, bz); scene.add(u);
         // 单元间距只有 uw，而 addGableRoof 内部会给檐口留 +0.6 余量，
         // 所以这里用 0.78 而不是 0.95 —— 否则相邻单元的屋顶斜板会互相穿插。
@@ -3356,7 +3473,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
       }
     } else if (kind === 'corner') {
       // —— 转角楼：主体 + 朝街角切一刀的斜面 + 底部骑楼檐口 ——
-      const cutM = new THREE.Mesh(uvBox(w * 0.52, h, d * 0.52, 2, Math.max(1, Math.min(6, Math.round(h / 12)))), buildingBodyMaterial(style));
+      const cutM = new THREE.Mesh(uvBox(w * 0.52, h, d * 0.52, 2, Math.max(1, Math.min(6, Math.round(h / 12)))), buildingBodyMaterial(style, bv));
       cutM.position.set(bx + w * 0.26, gy + h / 2 + 0.02, bz + d * 0.26);
       cutM.rotation.y = -Math.PI / 4;
       scene.add(cutM);
@@ -3367,6 +3484,10 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
       buildings.push({ minX: bx - w * 0.26, maxX: bx + w * 0.26, minZ: bz - d * 0.26, maxZ: bz + d * 0.26, bottom: gy + 3.4, top: gy + 3.75 });
     } else {
       addGableRoof(bx, gy, bz, w, d, h);   // 小房子人字顶
+    }
+    // 【fix647】平顶楼补屋顶细节（人字顶小屋、摩天楼/退台/圆柱/双塔已有自己的顶部造型）
+    if (kind === 'apt' || kind === 'slab' || kind === 'corner' || kind === 'house') {
+      if (!(kind === 'house' && Math.random() < 0.7)) addRoofProps(bx, gy, bz, w, d, h);
     }
     // 街景细节：广告牌 / 阳台 / 遮阳棚 / 骑楼柱廊
     // 【fix42】新增的体量也各自配上合适的街景细节，否则新楼看着"光秃秃"。
@@ -3629,9 +3750,10 @@ var MAIN_ROAD_DASHES = markMainRoads();
     outerBuildingsPlaced++;
     const gy = terrainHeight(x, z);
     // 【性能】平铺次数烘焙进几何体 UV、材质按 style 复用：同风格的楼才能被静态合批
+    const bv = (Math.random() * 3) | 0;   // 【fix647】外围建筑同样用贴图变体
     const body = new THREE.Mesh(
       uvBox(w, h, d, Math.max(1, Math.min(4, Math.round(w / 7))), Math.max(1, Math.min(6, Math.round(h / 12)))),
-      buildingBodyMaterial(style));
+      buildingBodyMaterial(style, bv));
     body.position.set(x, gy + h / 2, z); body.rotation.y = rot; scene.add(body);
     if (style === 'neon') {
       // 娱乐区：屋顶霓虹招牌 + 侧墙灯带
@@ -17533,40 +17655,40 @@ const WEAPON_VISUALS = {
 
 // 武器（近战 + 远程，参考火柴人绳索英雄二扩充；已削弱基础伤害，靠属性升级提升）
 const WEAPONS = {
-  fist:   { name: '拳头',   type: 'melee', dmg: 8,  range: 2.2, price: 0,     auto: false, swing: 0.45, icon: '✊',   pose: 'fist' },
-  knife:  { name: '小刀',   type: 'melee', dmg: 20, range: 2.6, price: 400,   auto: false, swing: 0.4,  icon: '🔪',  pose: 'knife' },
-  bat:    { name: '棒球棍', type: 'melee', dmg: 32, range: 3.0, price: 1000,  auto: false, swing: 0.55, icon: '🏏',  pose: 'bat' },
-  sword:  { name: '骑士剑', type: 'melee', dmg: 46, range: 3.2, price: 2200,  auto: false, swing: 0.42, icon: '⚔️',  pose: 'sword' },
-  axe:    { name: '斧头',   type: 'melee', dmg: 60, range: 3.0, price: 3600,  auto: false, swing: 0.7,  icon: '🪓',  pose: 'axe' },
-  hammer: { name: '锤',     type: 'melee', dmg: 78, range: 2.8, price: 5200,  auto: false, swing: 0.9,  icon: '🔨',  pose: 'hammer' },
-  chainsaw:{ name: '电锯',  type: 'melee', dmg: 45, range: 2.5, price: 4800,  auto: true,  swing: 0.25, icon: '🪚',  pose: 'chainsaw' },
-  katana: { name: '武士刀', type: 'melee', dmg: 55, range: 3.4, price: 6500,  auto: false, swing: 0.38, icon: '⚔️',  pose: 'katana' },
-  nunchaku:{ name: '双截棍',type: 'melee', dmg: 38, range: 2.4, price: 3200,  auto: true,  swing: 0.3,  icon: '🥢',  pose: 'nunchaku' },
-  pistol:  { name: '手枪',   type: 'gun',   dmg: 16, range: 100,  price: 2000, auto: false, ammo: '9mm',   fireCd: 0.45, mag: 8, reload: 1.0, bulletSpeed: 105, icon: '🔫', pose: 'pistol' },
-  smg:    { name: '冲锋枪', type: 'gun',   dmg: 9,  range: 95,  price: 4500,  auto: true,  ammo: '9mm',   fireCd: 0.08, mag: 30, reload: 1.5,  bulletSpeed: 190, icon: '🔫', pose: 'smg' },
-  shotgun:{ name: '霰弹枪', type: 'gun',   dmg: 16, range: 60,  price: 5500,  auto: false, ammo: 'shell', fireCd: 0.95, mag: 6,  reload: 1.9,  bulletSpeed: 78,  pellets: 6, icon: '💥', pose: 'shotgun' },   // 2026-11-22 用户要求：单颗弹丸 10 → 12（6 颗全中 72）
-  rifle:  { name: '步枪',   type: 'gun',   dmg: 13, range: 145,  price: 6000,  auto: true,  ammo: '556',   fireCd: 0.12, mag: 30, reload: 1.7,  bulletSpeed: 200, icon: '🔫', pose: 'rifle' },
-  ak47:   { name: 'AK47',   type: 'gun',   dmg: 15, range: 135,  price: 7000,  auto: true,  ammo: '762',   fireCd: 0.1,  mag: 30, reload: 1.7,  bulletSpeed: 195, icon: '🔫', pose: 'rifle' },
+  fist:   { name: '拳头',   type: 'melee', dmg: 7,  range: 2.2, price: 0,     auto: false, swing: 0.45, icon: '✊',   pose: 'fist' },
+  knife:  { name: '小刀',   type: 'melee', dmg: 18, range: 2.6, price: 400,   auto: false, swing: 0.4,  icon: '🔪',  pose: 'knife' },
+  bat:    { name: '棒球棍', type: 'melee', dmg: 28, range: 3.0, price: 1000,  auto: false, swing: 0.55, icon: '🏏',  pose: 'bat' },
+  sword:  { name: '骑士剑', type: 'melee', dmg: 40, range: 3.2, price: 2200,  auto: false, swing: 0.42, icon: '⚔️',  pose: 'sword' },
+  axe:    { name: '斧头',   type: 'melee', dmg: 53, range: 3.0, price: 3600,  auto: false, swing: 0.7,  icon: '🪓',  pose: 'axe' },
+  hammer: { name: '锤',     type: 'melee', dmg: 69, range: 2.8, price: 5200,  auto: false, swing: 0.9,  icon: '🔨',  pose: 'hammer' },
+  chainsaw:{ name: '电锯',  type: 'melee', dmg: 40, range: 2.5, price: 4800,  auto: true,  swing: 0.25, icon: '🪚',  pose: 'chainsaw' },
+  katana: { name: '武士刀', type: 'melee', dmg: 48, range: 3.4, price: 6500,  auto: false, swing: 0.38, icon: '⚔️',  pose: 'katana' },
+  nunchaku:{ name: '双截棍',type: 'melee', dmg: 33, range: 2.4, price: 3200,  auto: true,  swing: 0.3,  icon: '🥢',  pose: 'nunchaku' },
+  pistol:  { name: '手枪',   type: 'gun',   dmg: 14, range: 100,  price: 2000, auto: false, ammo: '9mm',   fireCd: 0.45, mag: 8, reload: 1.0, bulletSpeed: 105, icon: '🔫', pose: 'pistol' },
+  smg:    { name: '冲锋枪', type: 'gun',   dmg: 8,  range: 95,  price: 4500,  auto: true,  ammo: '9mm',   fireCd: 0.08, mag: 30, reload: 1.5,  bulletSpeed: 190, icon: '🔫', pose: 'smg' },
+  shotgun:{ name: '霰弹枪', type: 'gun',   dmg: 14, range: 60,  price: 5500,  auto: false, ammo: 'shell', fireCd: 0.95, mag: 6,  reload: 1.9,  bulletSpeed: 78,  pellets: 6, icon: '💥', pose: 'shotgun' },   // 2026-11-22 用户要求：单颗弹丸 10 → 12（6 颗全中 72）
+  rifle:  { name: '步枪',   type: 'gun',   dmg: 11, range: 145,  price: 6000,  auto: true,  ammo: '556',   fireCd: 0.12, mag: 30, reload: 1.7,  bulletSpeed: 200, icon: '🔫', pose: 'rifle' },
+  ak47:   { name: 'AK47',   type: 'gun',   dmg: 13, range: 135,  price: 7000,  auto: true,  ammo: '762',   fireCd: 0.1,  mag: 30, reload: 1.7,  bulletSpeed: 195, icon: '🔫', pose: 'rifle' },
   // 【2026-10-13】pierce: 子弹穿透（一发打穿一条线上的多个目标）；oneShot: 打中任何部位一枪毙命
   // desc 单独挂在武器对象上，商店简介会把它拼在通用说明后面（这样探针也能直接读来验证）
-  sniper: { name: '狙击枪', type: 'gun',   dmg: 68, range: 270,  price: 9000,  auto: false, oneShot: true, pierce: true, ammo: '762', fireCd: 1.6,  mag: 5,  reload: 2.2,  bulletSpeed: 240, icon: '🎯', pose: 'sniper',
+  sniper: { name: '狙击枪', type: 'gun',   dmg: 60, range: 270,  price: 9000,  auto: false, oneShot: true, pierce: true, ammo: '762', fireCd: 1.6,  mag: 5,  reload: 2.2,  bulletSpeed: 240, icon: '🎯', pose: 'sniper',
     desc: '🎯 点击「瞄准」进入狙击镜：时间放慢到 0.5 倍，打中任何部位都是一枪毙命，一发子弹能穿透一排目标。再点一次「瞄准」退出。\n👻 瞄准状态下击杀不会升星、不会惊动同伙、也不会增加通缉 —— 杀人于无形。\n🔇 用它开枪本身也不会涨星（零颗星时随便打也不会被通缉）。' },
-  rpg:    { name: '单筒火箭筒', type: 'gun',   dmg: 58, range: 200,  price: 12000, auto: false, ammo: 'rocket', fireCd: 2.0, mag: 1, reload: 2.6, bulletSpeed: 55,  aoe: true, icon: '🚀', pose: 'rpg' },
+  rpg:    { name: '单筒火箭筒', type: 'gun',   dmg: 51, range: 200,  price: 12000, auto: false, ammo: 'rocket', fireCd: 2.0, mag: 1, reload: 2.6, bulletSpeed: 55,  aoe: true, icon: '🚀', pose: 'rpg' },
   // 【2026-10-13】四联火箭筒：装备后可「连发」（点一下发 1 发）或「齐发」（一次 4 发齐射）。
   // salvo 标记表示这把武器支持齐发模式，由 salvoMode 切换；连发时每次消耗 1 发火箭弹，齐发时一次消耗 4 发。
   // 【fix533·2026-11-18·用户："四联火箭筒连发模式下每一发间隔缩短"】
   // fireCd 仍是齐发模式的冷却（2.2s，一次 4 发，太快会瞬间清空弹匣）；
   // 连发模式单独用 singleFireCd = 1.1s，点一下打一发，节奏顺得多。
-  rpg4:   { name: '四联火箭筒', type: 'gun',   dmg: 58, range: 200,  price: 20000, auto: false, ammo: 'rocket', fireCd: 2.2, singleFireCd: 1.1, mag: 4, reload: 3.2, bulletSpeed: 55,  aoe: true, salvo: true, icon: '🚀', pose: 'rpg',
+  rpg4:   { name: '四联火箭筒', type: 'gun',   dmg: 51, range: 200,  price: 20000, auto: false, ammo: 'rocket', fireCd: 2.2, singleFireCd: 1.1, mag: 4, reload: 3.2, bulletSpeed: 55,  aoe: true, salvo: true, icon: '🚀', pose: 'rpg',
     desc: '🚀 四联装填，双击「齐发」按钮切换：连发模式点一下打出去 1 发，齐发模式一次 4 发齐射、覆盖一片。每一发都是范围爆炸，适合清场。' },
   // 【2026-10-13】加特林：高射速转管机枪，弹链 100 发（7.62mm），靠持续泼洒火力压制。
-  minigun:{ name: '加特林',   type: 'gun',   dmg: 11,  range: 135,  price: 15000, auto: true,  ammo: '762',   fireCd: 0.06, mag: 100, reload: 3.0, bulletSpeed: 220, icon: '🔫', pose: 'rifle' },
+  minigun:{ name: '加特林',   type: 'gun',   dmg: 10,  range: 135,  price: 15000, auto: true,  ammo: '762',   fireCd: 0.06, mag: 100, reload: 3.0, bulletSpeed: 220, icon: '🔫', pose: 'rifle' },
   // 【fix588】战场限时"神奇武器"：不占商店、一次射击同时喷出多种弹道。
   // 【fix595】新增 925 碎片永久合成路线：永久持有后开火消耗万花筒子弹。
   // 【2026-12-02·fix606】短暂调到 0.20s 稳定连射。
   // 【2026-12-02·fix608·用户："把这个万花筒的攻击频率恢复原来"】改回 0.09s 的高射速手感；
   // 弹药仍按 fix606 的规则"每次开火扣 1 发"，不再有 1 秒白打的漏洞。
-  magic:  { name: '奇袭万花筒', type: 'gun', dmg: 34, range: 180, price: 0, auto: true,
+  magic:  { name: '奇袭万花筒', type: 'gun', dmg: 30, range: 180, price: 0, auto: true,
             fireCd: 0.09, magic: true, model: 'magic', icon: '✨', pose: 'rifle',
             desc: '一次射出步枪、霰弹、加特林与火箭弹的混合火力。战场拾到的是 25 秒限时版；杀死入侵者收集 925 个碎片可合成永久版，之后只有万花筒子弹能补充，每次开火消耗 1 发。' }
 };
@@ -21139,7 +21261,8 @@ function buildShopData() {
     const equipped = currentWeapon === key;
     const stats = [];
     stats.push({ label: '类型', val: w.type === 'gun' ? '远程' : '近战' });
-    stats.push({ label: '伤害', val: w.dmg });
+    // 【fix647·2026-12-06·用户："万花筒伤害设为？？？"】奇袭万花筒的数值不外露，商店只显示问号。
+    stats.push({ label: '伤害', val: w.magic ? '？？？' : w.dmg });
     if (w.range) stats.push({ label: '射程', val: w.range + 'm' });
     if (w.type === 'gun' && w.fireCd) stats.push({ label: '射速', val: (1 / w.fireCd).toFixed(1) + '/s' });
     else if (w.swing) stats.push({ label: '挥速', val: (1 / w.swing).toFixed(1) + '/s' });
@@ -21147,7 +21270,7 @@ function buildShopData() {
     stats.push({ label: '价格', val: w.price + ' 💰' });
     SHOP_CATS[0].items.push({
       key, icon: WEAPON_ICON_SVG[key] || w.icon || '🔫', name: w.name, price: w.price, owned, equipped, stats,
-      desc: (w.type === 'gun' ? '远程武器，需要' + (w.ammo ? AMMO[w.ammo].name : '弹药') : '近战武器，无需弹药') + '。伤害 ' + w.dmg + (w.auto ? ' · 全自动' : ' · 半自动') + '，适合' + (w.type === 'gun' ? '中远距离' : '近身') + '战斗。'
+      desc: (w.type === 'gun' ? '远程武器，需要' + (w.ammo ? AMMO[w.ammo].name : '弹药') : '近战武器，无需弹药') + '。伤害 ' + (w.magic ? '？？？' : w.dmg) + (w.auto ? ' · 全自动' : ' · 半自动') + '，适合' + (w.type === 'gun' ? '中远距离' : '近身') + '战斗。'
         // 【2026-10-13 用户要求】把狙击枪的"杀人于无形"特性写进商店简介（文案挂在 WEAPONS[key].desc 上）
         + (w.desc ? '\n\n' + w.desc : '')
     });
@@ -22031,6 +22154,28 @@ function _gridAround(x, z, radius, out) {
   const maxGz = Math.min(_gridH - 1, Math.floor((z + radius - GRID_MIN_Z) / GRID_CELL));
   out.length = 0;
   for (let gz = minGz; gz <= maxGz; gz++) for (let gx = minGx; gx <= maxGx; gx++) out.push(gx + gz * _gridW);
+}
+// 【fix647·2026-12-06·用户："直升飞机怎么不能停到楼顶"】
+// 查询 (x,z) 处、半径 r 覆盖范围内最高的建筑顶面；没有建筑则返回 -Infinity。
+// 直升机降落时用它当"支撑面"，楼顶才能真的停住（原来只认地形高度）。
+// ⚠️ 用独立的 _gridCellsRoof 暂存格子，不能借用 _gridCellsHeli ——
+//    后者在直升机的碰撞代码里紧接着还要用，借用会把它覆盖掉。
+const _gridCellsRoof = [];
+function roofTopAt(x, z, r) {
+  let top = -Infinity;
+  try {
+    _gridAround(x, z, r + 1, _gridCellsRoof);
+    for (let i = 0; i < _gridCellsRoof.length; i++) {
+      const arr = _gridBld[_gridCellsRoof[i]];
+      if (!arr || !arr.length) continue;
+      for (let j = 0; j < arr.length; j++) {
+        const b = arr[j];
+        if (x + r < b.minX || x - r > b.maxX || z + r < b.minZ || z - r > b.maxZ) continue;
+        if (b.top > top) top = b.top;
+      }
+    }
+  } catch (e) {}
+  return top;
 }
 function buildStaticSpatialGrid() {
   for (let i = 0; i < _gridW * _gridH; i++) { _gridBld[i].length = 0; _gridTree[i].length = 0; }
@@ -32365,8 +32510,25 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
       let _hg = terrainHeight(heli.x, heli.z);
       try { const _pg = personGroundY(heli.x, heli.z); if (_pg > _hg) _hg = _pg; } catch (eH1) {}
       if (heli.x > 596 && heli.x < 792 && heli.z > -92 && heli.z < 92 && _hg < 150) _hg = 150;   // 中镇山山体
+      // 【fix647·2026-12-06·用户："直升飞机怎么不能停到楼顶"】
+      // 根因：机体高度一直是 `地形高度 + flyHeight`，**完全没考虑楼顶**，
+      // 所以降到 0 只会贴地，飞到楼上方按下降就是穿进楼里 / 被碰撞推开，永远停不到屋顶。
+      // 现在把"脚下最高的楼顶"也算作支撑面：绝对高度低于楼顶时被楼顶托住，
+      // 并且把 flyHeight 回写成"离地高度"，这样飞离楼顶时不会垂直掉下来（保持原高度巡航）。
+      const _roofY = roofTopAt(heli.x, heli.z, Math.max(2.2, (heli.radius || 2.4) * 0.72));
+      const _supportY = Math.max(_hg, _roofY);
+      const _wantAbs = _hg + heli.flyHeight;
+      let _absY = Math.max(_supportY, Math.min(_hg + 80, _wantAbs));
+      if (_absY > _wantAbs + 0.001) {
+        heli.flyVy = 0;
+        heli.flyHeight = Math.max(0, _absY - _hg);
+        if (!heli._roofRest) { heli._roofRest = true; try { floatText('已停在楼顶', '#8fd6ff'); } catch (eRF) {} }
+      } else if (_roofY <= _hg + 0.5) {
+        heli._roofRest = false;   // 已经离开楼顶（脚下重新变成地面）→ 允许下次再提示
+      }
       heli._groundY = _hg;
-      heli.group.position.set(heli.x, _hg + heli.flyHeight + 1.8, heli.z);
+      heli._roofY = _roofY;
+      heli.group.position.set(heli.x, _absY + 1.8, heli.z);
       heli.group.rotation.y = heli.angle;
       heli.group.rotation.x = -(heli.pitch || 0) * 0.5;   // 前倾飞行姿态
 
