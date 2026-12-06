@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261206-fix652-car-blast-eject-height">
+<meta name="cf-build" content="20261206-fix653-yamen-tour-bus">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -16066,7 +16066,18 @@ function claimQuest(id) {
     if (!q.marker) q.marker = makeQuestMarker(q.x, q.z, terrainHeight(q.x, q.z));
     setHint(_devRepeat ? '开发者模式：外族入侵可立即再次接取' : '外敌已退，明天可能还会有新的入侵');
   }
-  if (q.repeatable) {
+  if (q.id === 'tourYamen') {
+    // 【fix653】观光车首次完成解锁「我是导游」成就；之后每天可再接一次
+    achUnlock('guide');
+    questArmed.set(q.id, true);
+    q.state = 'cooldown'; q.completed = false; q.phase = q.initialPhase || 'idle';
+    q.elapsed = 0; q.checkpointIndex = 0; q.progressValue = 0;
+    q.checkpoints = null;
+    q.cooldownUntilDay = worldDay + QUEST_COOLDOWN_DAYS;
+    if (!q.marker) q.marker = makeQuestMarker(q.x, q.z, terrainHeight(q.x, q.z));
+    setHint('州署观光每天一次，明天再来！');
+    floatText('🏆 我是导游', '#ffd166');
+  } else if (q.repeatable) {
     // 可重复任务：领完奖立刻重置回「可接」，并重新竖起任务光柱（赛车可以反复刷）
     questBridge.despawnRaceCar(q);
     q.state = 'available'; q.completed = false; q.phase = q.initialPhase || 'idle';
@@ -16374,7 +16385,9 @@ function updateQuests(dt) {
         q.checkpoints = null;
         if (q.id === 'race') q.progressTotal = questBridge.RACE_CHECKS;   // 【fix573】入侵任务不能被赛车检查点数覆盖
         if (!q.marker) q.marker = makeQuestMarker(q.x, q.z, terrainHeight(q.x, q.z));
-        setHint(q.id === 'invasion' ? '新的一天，外族可能再次入侵！' : '新的一天，赛车任务可以再接了！');
+        setHint(q.id === 'invasion' ? '新的一天，外族可能再次入侵！' :
+                q.id === 'tourYamen' ? '新的一天，州署观光车可以再接了！' :
+                '新的一天，赛车任务可以再接了！');
         floatText('任务已刷新', '#7dffa8');
       }
       continue;
@@ -16918,6 +16931,182 @@ function updateMilitaryRespawn(dt) {
 // ============================================================
 //                    两个具体任务的定义
 // ============================================================
+// 【fix653·2026-12-06·用户："在州署门口做一个观光车，耐久比一般汽车高，上面有乘客，
+//   拉着乘客到州署里的不同地点，最后回到门口获得奖励……汽车爆炸扣金币医药费"】
+// 观光车是固定任务车：停在州署门口，永远有乘客；接任务后开上车，按顺序经过
+// 仪门 / 亲民堂 / 退思堂，最后回到门口结算。中途炸车要赔医药费。
+// ============================================================
+var TOUR_BUS_X = 2025, TOUR_BUS_Z = -112, TOUR_MED_FEE = 1500, TOUR_BUS_RESPAWN = 18;
+var tourBusRespawnIn = 0;
+var _tourSignTex = null;
+function tourSignTexture() {
+  if (_tourSignTex) return _tourSignTex;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = '#a4141c'; x.fillRect(0, 0, 512, 128);
+  x.strokeStyle = '#f6d365'; x.lineWidth = 8; x.strokeRect(6, 6, 500, 116);
+  x.fillStyle = '#ffe9a8'; x.font = 'bold 62px "Microsoft YaHei", Arial, sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('州署观光', 256, 60);
+  x.font = 'bold 22px Arial, sans-serif'; x.fillStyle = '#ffd166';
+  x.fillText('YAMEN  TOUR', 256, 105);
+  _tourSignTex = new THREE.CanvasTexture(c);
+  _tourSignTex.anisotropy = 4;
+  return _tourSignTex;
+}
+function makeTourBusGroup() {
+  // 【fix653b·2026-12-06·用户："观光车最好弄成没有车顶的，露天座位，长长的，可以看到上面的游客"】
+  // 整车改为手工搭的 8.6m 敞篷长车：底盘 + 前驾驶舱 + 四排长椅 + 8 名乘客，
+  // 没有车顶/车窗遮挡，从第三人称后方能直接看到一排游客的脑袋。
+  const g = new THREE.Group();
+  const paint = new THREE.MeshLambertMaterial({ color: 0xf2c14e });
+  const paintDark = new THREE.MeshLambertMaterial({ color: 0xb8862c });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x23252a });
+  const metal = new THREE.MeshLambertMaterial({ color: 0xd6d9dd });
+  const wood = new THREE.MeshLambertMaterial({ color: 0x9a6637 });
+  const glass = new THREE.MeshLambertMaterial({ color: 0x9fdcff, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+  const add = (geo, mat, x, y, z, rx, ry, rz) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x || 0, y || 0, z || 0);
+    if (rx) m.rotation.x = rx;
+    if (ry) m.rotation.y = ry;
+    if (rz) m.rotation.z = rz;
+    g.add(m); return m;
+  };
+  const box = (w, h, d, mat, x, y, z) => add(new THREE.BoxGeometry(w, h, d), mat, x, y, z);
+  // 底盘与车身（用错位层避免共面闪烁）
+  box(2.42, 0.16, 8.55, dark, 0, 0.40, 0);
+  box(2.30, 0.52, 8.40, paint, 0, 0.68, 0);
+  box(2.34, 0.10, 8.30, paintDark, 0, 0.97, 0);
+  // 前端驾驶舱（只有矮风挡，没有顶）
+  box(2.24, 0.78, 1.55, paint, 0, 1.18, 3.25);
+  add(new THREE.PlaneGeometry(2.0, 0.60), glass, 0, 1.52, 4.04, -0.18, 0, 0);
+  box(2.30, 0.08, 0.10, metal, 0, 1.82, 3.98);
+  // 前脸灯与格栅
+  for (const s of [-1, 1]) {
+    box(0.42, 0.20, 0.06, metal, s * 0.72, 1.24, 4.06);
+    box(0.28, 0.12, 0.07, new THREE.MeshBasicMaterial({ color: 0xfff0b0 }), s * 0.72, 1.24, 4.10);
+  }
+  box(1.20, 0.30, 0.06, dark, 0, 0.92, 4.09);
+  // 四排露天长椅
+  const rows = [1.75, 0.35, -1.05, -2.45];
+  for (const rz of rows) {
+    box(2.02, 0.12, 0.72, wood, 0, 1.06, rz);
+    box(2.02, 0.50, 0.12, wood, 0, 1.38, rz - 0.34);
+    box(2.02, 0.06, 0.06, metal, 0, 1.62, rz - 0.34);
+  }
+  // 护栏与立柱（不挡头顶）
+  for (const s of [-1, 1]) {
+    box(0.07, 0.07, 6.10, metal, s * 1.17, 1.12, -0.35);
+    for (const rz of [2.30, 0.70, -0.90, -2.50, -3.90]) box(0.07, 0.52, 0.07, metal, s * 1.17, 0.90, rz);
+  }
+  box(0.07, 0.07, 2.20, metal, 0, 1.12, -3.85);
+  // 乘客：每排左右各一位，加上司机共 9 人，全部无遮挡可见
+  const colors = [0x3b82c4, 0xd8773e, 0x4b9b6d, 0x9b5bb5, 0x2f8fa3, 0xc65d7a, 0x7a8f3a, 0x8b6bb5];
+  let ci = 0;
+  for (const rz of rows) for (const sx of [-0.55, 0.55]) {
+    const p = makeDriver(false);
+    p.position.set(sx, 1.10, rz + 0.06);
+    p.scale.setScalar(1.02);
+    p.traverse(o => {
+      if (o.isMesh && o.material && o.material.color && o.material.color.getHex() === 0x8d8479) {
+        o.material = new THREE.MeshLambertMaterial({ color: colors[ci] });
+      }
+    });
+    try { mergeVehicleByVertexColor(p, null, true); } catch (e) {}
+    g.add(p); ci++;
+  }
+  const driver = makeDriver(false);
+  driver.position.set(-0.50, 1.12, 3.20);
+  g.add(driver); g.userData.driver = driver;
+  // 车头小标牌（不遮乘客）
+  const signMat = new THREE.MeshBasicMaterial({ map: tourSignTexture(), transparent: true, side: THREE.DoubleSide });
+  for (const zPos of [4.115, -4.115]) {
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 0.42), signMat);
+    sign.position.set(0, 1.80, zPos);
+    if (zPos < 0) sign.rotation.y = Math.PI;
+    g.add(sign);
+  }
+  // 六个轮子（前/中/后）
+  for (const wz of [2.75, -0.35, -3.15]) for (const s of [-1, 1]) {
+    const w = add(new THREE.CylinderGeometry(0.44, 0.44, 0.24, 14), dark, s * 1.20, 0.44, wz, 0, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.22, 0.22, 0.26, 12), metal, s * 1.20, 0.44, wz, 0, 0, Math.PI / 2);
+    w.userData.keepAnimated = true;
+  }
+  g.userData.spec = { L: 8.6, W: 2.42, H: 1.9, offY: 0.55, baseY: 0.55 };
+  g.userData.passengerCount = rows.length * 2;
+  return g;
+}
+function spawnTourBus() {
+  const old = window.__tourBus;
+  if (old && !old.exploded && old.group) {
+    if (!old.group.parent) scene.add(old.group);
+    if (cars.indexOf(old) < 0) cars.push(old);
+    return old;
+  }
+  const x = TOUR_BUS_X, z = TOUR_BUS_Z;
+  const g = makeTourBusGroup();
+  const y = terrainHeight(x, z);
+  g.position.set(x, y, z);
+  g.rotation.y = Math.PI;   // 车头朝州署大门（-z）
+  scene.add(g);
+  registerDynamicObject(g);
+  const v = {
+    group: g, x: x, z: z, y: y, angle: Math.PI, radius: 3.0,
+    rideH: 0.72, topSpeed: 26, accel: 11, durability: 240,
+    carKey: 'tourBus', saveKind: 'tourBus', saveColor: 0xf2c14e, saveId: 'tour-bus',
+    fixed: true, noSave: true, isTourBus: true, damage: 0
+  };
+  cars.push(v);
+  window.__tourBus = v;
+  return v;
+}
+function updateTourBusRespawn(dt) {
+  if (tourBusRespawnIn <= 0) return;
+  tourBusRespawnIn -= dt;
+  if (tourBusRespawnIn > 0) return;
+  tourBusRespawnIn = 0;
+  spawnTourBus();
+  floatText('观光车已回到州署门口', '#7dffa8');
+}
+function onTourBusExploded(v) {
+  const q = QUESTS.find(item => item.id === 'tourYamen');
+  tourBusRespawnIn = TOUR_BUS_RESPAWN;
+  if (!q || q.state !== 'active' || q.phase !== 'touring') return;
+  const fee = Math.min(gold, TOUR_MED_FEE);
+  gold -= fee;
+  floatText('乘客医药费 -' + fee + ' 金币', '#ff6b6b');
+  setHint('观光车爆炸！你支付了乘客 ' + fee + ' 金币医药费。');
+  failQuest(q, '观光车中途爆炸，乘客受伤，你支付了 ' + fee + ' 金币医药费。');
+}
+window.__tourDebug = function () {
+  const q = QUESTS.find(item => item.id === 'tourYamen');
+  return {
+    bus: !!(window.__tourBus && !window.__tourBus.exploded),
+    busPos: window.__tourBus ? [window.__tourBus.x, window.__tourBus.z] : null,
+    state: q ? q.state : null, phase: q ? q.phase : null,
+    checkpoint: q ? q.checkpointIndex : null,
+    gold: gold, guide: !!(ACHY && ACHY.done && ACHY.done.guide),
+    respawnIn: +tourBusRespawnIn.toFixed(2),
+    driving: !!(state === 'drive' && currentCar === window.__tourBus),
+    mode: state, hasCar: !!currentCar,
+    offer: !!questOfferOpen, ferris: !!ferrisRide.active,
+    paused: gamePaused(), hp: player.hp
+  };
+};
+window.__tourTestReset = function () {
+  const q = QUESTS.find(item => item.id === 'tourYamen');
+  if (!q) return false;
+  q.state = 'available'; q.phase = q.initialPhase || 'board'; q.completed = false;
+  q.elapsed = 0; q.checkpointIndex = 0; q.progressValue = 0; q.checkpoints = null;
+  q.cooldownUntilDay = 0; q.tourBus = null;
+  if (!q.marker) q.marker = makeQuestMarker(q.x, q.z, terrainHeight(q.x, q.z));
+  gold = 5000;
+  if (ACHY && ACHY.done) ACHY.done.guide = false;
+  return true;
+};
+
+// ============================================================
 // setupQuests() IIFE 与顶层之间的桥：赛车相关实现都在 IIFE 里，
 // 但顶层的接取/放弃/失败流程都要用，这里由 IIFE 内部回填。
 var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
@@ -17087,6 +17276,83 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
   race.x = 0; race.z = 160;
   race.marker = makeQuestMarker(race.x, race.z, terrainHeight(race.x, race.z));
   QUESTS.push(race);
+
+  // ---------- 【fix653】任务：州署观光车 ----------
+  const TOUR_STOPS = [
+    [2025, -220, '仪门'],
+    [2025, -392, '亲民堂前'],
+    [2025, -535, '退思堂前'],
+    [2025, -120, '州署门口']
+  ];
+  const tour = {
+    id: 'tourYamen', name: '州署观光', state: 'available', completed: false, repeatable: true,
+    initialPhase: 'board', phase: 'board', elapsed: 0, timeLimit: 180,
+    checkpointIndex: 0, progressTotal: TOUR_STOPS.length, progressValue: 0,
+    x: 2025, z: -120, checkpoints: null, tourBus: null,
+    desc: '州署门口停着一辆高耐久观光车，车上坐着游客。\n\n' +
+          '接任务后开上观光车，依次经过仪门、亲民堂前、退思堂前，最后回到州署门口。\n' +
+          '全程 180 秒；中途下车或观光车爆炸都会失败，爆炸还要赔乘客医药费 ' + TOUR_MED_FEE + ' 金币。',
+    rewardGold: 2600, rewardXp: 420,
+    rewardText: '2600 金币　+　420 经验',
+    objectiveText() {
+      if (this.phase === 'board') return '① 走到州署门口，开上黄色观光车';
+      if (this.phase === 'touring') return '② 载着乘客游览：' + this.checkpointIndex + ' / ' + TOUR_STOPS.length + ' 站';
+      return '③ 回到绿色任务点领奖';
+    },
+    phaseText() {
+      if (this.phase === 'board') return '观光车停在州署门前 (2025, -112)，靠近按 E 上车';
+      if (this.phase === 'touring') {
+        const c = this.checkpoints && this.checkpoints[this.checkpointIndex];
+        return c ? '下一站：' + TOUR_STOPS[this.checkpointIndex][2] + '（' + Math.round(Math.hypot(c.x - (currentCar ? currentCar.x : this.x), c.z - (currentCar ? currentCar.z : this.z))) + 'm）' : '';
+      }
+      return '游览结束，回门口领奖';
+    },
+    onUpdate(q, dt, px, py, pz) {
+      if (q.phase === 'board') {
+        if (!q.tourBus || q.tourBus.exploded) q.tourBus = spawnTourBus();
+        if (state === 'drive' && currentCar === q.tourBus) {
+          q.phase = 'touring';
+          q.checkpointIndex = 0;
+          q.progressValue = 0;
+          q.elapsed = 0;
+          clearQuestCheckpoints(q);
+          q.checkpoints = TOUR_STOPS.map((s, i) => spawnQuestCheckpoint(s[0], s[1], i, TOUR_STOPS.length));
+          setHint('导游上任！按站点顺序载客游览，最后回到州署门口。');
+          floatText('观光开始', '#ffd166');
+          sfx('coin');
+        }
+        return;
+      }
+      if (q.phase !== 'touring' || !q.checkpoints) return;
+      const car = (state === 'drive' && currentCar) ? currentCar : null;
+      if (!car || car !== q.tourBus) { failQuest(q, '你离开了观光车，游览中止。'); return; }
+      const c = q.checkpoints[q.checkpointIndex];
+      if (!c) return;
+      c.phase += dt;
+      c.ring.material.opacity = 0.7 + Math.sin(c.phase * 3.2) * 0.26;
+      c.ring.rotation.z += dt * 0.9;
+      c.group.position.y = c.y + Math.sin(c.phase * 2.4) * 0.22;
+      if (Math.hypot(car.x - c.x, car.z - c.z) < 12) {
+        sfx('coin');
+        const name = TOUR_STOPS[q.checkpointIndex][2];
+        floatText('到达 ' + name + '！', '#ffd166');
+        c.group.visible = false;
+        q.checkpointIndex++;
+        q.progressValue = q.checkpointIndex;
+        if (q.checkpointIndex >= q.checkpoints.length) {
+          q.phase = 'done';
+          clearQuestCheckpoints(q);
+          completeQuest(q.id);
+          questArmed.set(q.id, true);
+        } else {
+          setHint('已游览 ' + q.checkpointIndex + ' / ' + TOUR_STOPS.length + ' 站，下一站：' + TOUR_STOPS[q.checkpointIndex][2]);
+        }
+      }
+    }
+  };
+  tour.marker = makeQuestMarker(tour.x, tour.z, terrainHeight(tour.x, tour.z));
+  QUESTS.push(tour);
+  spawnTourBus();   // 门口常驻观光车，接任务前也能看到车和乘客
 
   // ---------- 任务二：直升机清剿黑社会大本营 ----------
   // 任务点放在军事基地的直升机停机坪旁边
@@ -18375,7 +18641,9 @@ var ACH_DEFS = [
   { id:'publicEnemy', name:'城市公敌',        desc:'第一次激起民愤（五星时打爆军方直升机与坦克）', gold:2500, xp:600 },
   { id:'invasionHero',name:'护城英雄',        desc:'第一次联合市民、警察与军方击退外族入侵',       gold:3000, xp:800 },
   // 【fix617·2026-12-03·用户："加一个成就，第一次兑换完万花筒之后，成就名称是 房主有神器"】
-  { id:'magicOwner',  name:'房主有神器',      desc:'第一次用 925 个碎片兑换奇袭万花筒（永久）',   gold:3000, xp:800 }
+  { id:'magicOwner',  name:'房主有神器',      desc:'第一次用 925 个碎片兑换奇袭万花筒（永久）',   gold:3000, xp:800 },
+  // 【fix653·2026-12-06·用户："成就里加一项：我是导游"】
+  { id:'guide',       name:'我是导游',        desc:'第一次完成驾驶观光车成功游览整个州署',       gold:1200, xp:300 }
 ];
 // 运行时状态（存档字段 achv）：done=已达成；count=累计计数（击杀/图鉴）；tpFree=免费传送卷库存
 var ACHY = { done:{}, count:{ kills:0, folk:0, grapples:0 }, folkSeen:{}, tpFree:{ tpcity:0, tpisland:0, tpairport:0 } };
@@ -23049,6 +23317,8 @@ function explodeCar(v) {
   // 炸车是重大公共事件：加通缉星、警察立刻来追
   if (!v._countedHeat) { v._countedHeat = true; addWanted(0.5); addHeat(20); }   // 【2026-10-20·fix27】炸车原来加整 1 星（且绕过 2 星轻罪封顶）→ 4 辆炸车就 4 星，太离谱；改为半星，且 4 星以上仍走 addWanted 的"高星半颗"抗性。同一辆车只加一次星
   if (v.exploded) return; v.exploded = true;
+  // 【fix653】观光车爆炸：任务进行中要赔乘客医药费，并安排 18 秒后门口重刷新车
+  if (v.isTourBus) { try { onTourBusExploded(v); } catch (eT) { console.error('[tour bus blast]', eT); } }
   // 先把驾驶中的玩家甩出来
   if (state === 'drive' && currentCar === v) { state = 'walk'; currentCar = null; person.visible = true; person.position.set(v.x, vehicleExitFootY(v), v.z); stopCarMusic(); }
   // 【fix585】飞碟被打爆后同步收掉地面悬停光斑，别留一个空转的紫色光圈
@@ -33068,7 +33338,7 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
   // 【fix493】固定载具归位 / 玩家动过的车自动消失：从上面的大 try 里挪出来独立跑。
   // 以前挤在同一个 try 块，前面任何一辆车抛异常（例如新城区某处 terrainHeight 读到异常值）
   // 都会连带把这两个 updater 一起跳过，表现就是「直升机飞到新城市放下后永远不归位」。
-  try { updateFixedVehicleRecall(dt); updatePlayerUsedCarDespawn(); }
+  try { updateFixedVehicleRecall(dt); updatePlayerUsedCarDespawn(); updateTourBusRespawn(dt); }
   catch(e) { console.error('[Recall/Despawn error]', e); }
   // 【fix543】五星军方直升机：放在载具大 try 之外，避免前面任何一辆车抛异常时
   // 连它一起跳过 —— 一旦跳过，incoming 状态就永远不推进，星级会被永久冻住。
@@ -33871,7 +34141,8 @@ function vehicleSaveData(v) {
 }
 function saveGame() {
   const vehicles = cars.filter(v => !v.exploded && !v.noSave).map(vehicleSaveData);
-  if (state === 'drive' && currentCar && !vehicles.some(v => v.id === currentCar.saveId)) vehicles.push(vehicleSaveData(currentCar));
+  // 【fix653】观光车是常驻 noSave 任务车：即使玩家正开着也不能写进存档，否则读档会把它留在游览途中
+  if (state === 'drive' && currentCar && !currentCar.noSave && !vehicles.some(v => v.id === currentCar.saveId)) vehicles.push(vehicleSaveData(currentCar));
   const data = {
     version: SAVE_VERSION,
     savedAt: Date.now(),
@@ -34101,7 +34372,8 @@ function restoreSaveGame() {
       }
     }
   }
-  for (let i = cars.length - 1; i >= 0; i--) if ((cars[i].fixed || cars[i].owned) && !savedIds.has(cars[i].saveId)) { scene.remove(cars[i].group); cars.splice(i, 1); }
+  // 【fix653】观光车是 fixed + noSave 常驻任务车，读档时不能被"fixed 但不在存档里"规则清掉
+  for (let i = cars.length - 1; i >= 0; i--) if ((cars[i].fixed || cars[i].owned) && !cars[i].noSave && !savedIds.has(cars[i].saveId)) { scene.remove(cars[i].group); cars.splice(i, 1); }
   // 【2026-10-21·fix31 移植·旧分支 fix32】上面这行把"fixed 但不在存档里"的车清掉了，
   // 警察局停放的警车正是 fixed —— 老存档没记录它们，于是被删光、玩家看不到。
   // 这里立即兜底补回（和下面的固定林肯 / 军事基地载具同一套路）。
