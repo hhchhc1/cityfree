@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261206-fix655-yamen-ground-ramp">
+<meta name="cf-build" content="20261206-fix656-tour-bus-jump">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -17309,7 +17309,8 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
     x: 2025, z: -120, checkpoints: null, tourBus: null,
     desc: '州署门口停着一辆高耐久观光车，车上坐着游客。\n\n' +
           '接任务后开上观光车，依次经过仪门、亲民堂前、退思堂前，最后回到州署门口。\n' +
-          '全程 180 秒；中途下车或观光车爆炸都会失败，爆炸还要赔乘客医药费 ' + TOUR_MED_FEE + ' 金币。',
+          '全程 180 秒；开车时按空格（手机点「跳」）能让观光车起跳。\n' +
+          '中途下车或观光车爆炸都会失败，爆炸还要赔乘客医药费 ' + TOUR_MED_FEE + ' 金币。',
     rewardGold: 2600, rewardXp: 420,
     rewardText: '2600 金币　+　420 经验',
     objectiveText() {
@@ -33074,10 +33075,19 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
       // 【fix539·2026-11-18·用户："设置里加一个是否开启摩托车可跳跃，默认关闭，开启后按空格也能跳"】
       // 摩托车原本默认就能跳（_twoWheel 分支），现在改成受设置开关控制；自行车/单车不受影响。
       const _motoJumpOk = (_ck !== 'motorcycle') || !!PROGRESS.motoJump;
-      // 自行车/摩托车：地面上按一次空格垂直起跳（按住不会连跳）
-      if (_twoWheel && _motoJumpOk && _carJumpReq) { _carJumpReq = false; currentCar.vy = 9.2; currentCar.air = 0.35; speed.v *= 1.05; sfx('jump'); }
+      // 【fix656】州署观光车也能跳：空格/手机「跳」键原地起跳，滞空时间和四轮冲坡一致
+      const _tourJump = !!currentCar.isTourBus;
+      // 自行车/摩托车/观光车：地面上按一次空格垂直起跳（按住不会连跳）
+      if ((_twoWheel && _motoJumpOk || _tourJump) && _carJumpReq) {
+        _carJumpReq = false;
+        currentCar.vy = _tourJump ? 8.6 : 9.2;
+        currentCar.air = _tourJump ? 0.3 : 0.35;
+        speed.v *= _tourJump ? 1.03 : 1.05;
+        sfx('jump');
+        if (_tourJump) floatText('观光车起跳！', '#ffd166');
+      }
       else {
-        if (!_twoWheel || !_motoJumpOk) _carJumpReq = false;
+        if ((!_twoWheel || !_motoJumpOk) && !_tourJump) _carJumpReq = false;
         // 所有车辆（含四轮）冲上斜坡都会被弹飞，不再只有两轮车能起飞
         if (Math.abs(speed.v) > 3) {
         for (const rp of ramps) {
