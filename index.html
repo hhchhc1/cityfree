@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261206-fix653-yamen-tour-bus">
+<meta name="cf-build" content="20261206-fix654-tour-guide-no-popup">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -16309,6 +16309,15 @@ function getObjectiveTarget() {
   if (raceAny && raceAny.raceCar && !raceAny.raceCar.exploded && !(raceAny.checkpoints && raceAny.checkpoints.length)) return { x: raceAny.raceCar.x, z: raceAny.raceCar.z, label: '赛场超级跑车' };
   const race = QUESTS.find(q => q.id === 'race' && q.state === 'active' && q.checkpoints && q.checkpoints.length);
   if (race) { const cp = race.checkpoints[race.checkpointIndex]; if (cp) return { x: cp.x, z: cp.z, label: '检查点 ' + (race.checkpointIndex + 1) }; }
+  // 【fix654】观光车复用赛车那套屏幕箭头：上车前指向门口的车，行驶中指向当前游览站
+  const tour = QUESTS.find(q => q.id === 'tourYamen' && q.state === 'active');
+  if (tour) {
+    if (tour.phase === 'board' && tour.tourBus && !tour.tourBus.exploded) return { x: tour.tourBus.x, z: tour.tourBus.z, label: '州署观光车' };
+    if (tour.phase === 'touring' && tour.checkpoints) {
+      const cp = tour.checkpoints[tour.checkpointIndex];
+      if (cp) return { x: cp.x, z: cp.z, label: (tour.stopNames && tour.stopNames[tour.checkpointIndex]) || ('观光站 ' + (tour.checkpointIndex + 1)) };
+    }
+  }
   for (const q of QUESTS) {
     if (q.state === 'active' && q.marker) return { x: q.x, z: q.z, label: (q.name || '任务目标') };
     if (q.state === 'ready') return { x: q.x, z: q.z, label: '领取奖励' };
@@ -17079,6 +17088,14 @@ function onTourBusExploded(v) {
   setHint('观光车爆炸！你支付了乘客 ' + fee + ' 金币医药费。');
   failQuest(q, '观光车中途爆炸，乘客受伤，你支付了 ' + fee + ' 金币医药费。');
 }
+// 建筑光柱自动弹窗要判断"是不是正在开观光车游览"，单独给一个轻量钩子
+window.__tourBusy = function () {
+  try {
+    const q = QUESTS.find(item => item.id === 'tourYamen');
+    return !!(q && (q.state === 'active' || q.state === 'ready') &&
+              state === 'drive' && currentCar && currentCar.isTourBus);
+  } catch (e) { return false; }
+};
 window.__tourDebug = function () {
   const q = QUESTS.find(item => item.id === 'tourYamen');
   return {
@@ -17288,6 +17305,7 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
     id: 'tourYamen', name: '州署观光', state: 'available', completed: false, repeatable: true,
     initialPhase: 'board', phase: 'board', elapsed: 0, timeLimit: 180,
     checkpointIndex: 0, progressTotal: TOUR_STOPS.length, progressValue: 0,
+    stopNames: TOUR_STOPS.map(s => s[2]),
     x: 2025, z: -120, checkpoints: null, tourBus: null,
     desc: '州署门口停着一辆高耐久观光车，车上坐着游客。\n\n' +
           '接任务后开上观光车，依次经过仪门、亲民堂前、退思堂前，最后回到州署门口。\n' +
@@ -39988,6 +40006,17 @@ function tick() {
       const M = window.__folkMarkers || [];
       if (!M.length || typeof person === 'undefined' || !person) return;
       if (typeof FLIGHT !== 'undefined' && (FLIGHT || (typeof RET !== 'undefined' && RET))) { if (btn) btn.style.display = 'none'; return; }
+      // 【fix654·2026-12-06·用户："都到了里面了，这个州署弹窗还一直出现"】
+      // 荷芷署介绍光柱就在观光路线门口/甬道上，开车经过 5m 内会被自动弹百科并暂停世界。
+      // 观光任务进行中（正开着观光车）直接关掉图鉴面板与小按钮，并压 2.5 秒冷却，让玩家专心看路标。
+      if (window.__tourBusy && window.__tourBusy()) {
+        if (listPanel) listPanel.style.display = 'none';
+        if (panel) panel.style.display = 'none';
+        open = false;
+        if (btn) btn.style.display = 'none';
+        window.__wikiCd = performance.now() + 2500;
+        return;
+      }
     // 【fix262】只站在古建城/园林里才显示「建筑图鉴」按钮；回到现代城市就隐藏
     let inAncient = false;
     try {
