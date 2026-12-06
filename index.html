@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261206-fix649-visible-building-variety">
+<meta name="cf-build" content="20261206-fix650-yamen-car-stairs">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -22114,6 +22114,8 @@ function carBottomH(v) {
   return v.isHelicopter ? (v.flyHeight || 0) : (v.air || 0);
 }
 function carsVerticallySeparated(a, b) {
+  // 【fix650】 despawn/traffic 数组偶发残留 null（切场景/爆炸同帧），这里兜底，避免整帧循环被一次异常打断。
+  if (!a || !b) return false;
   return carBottomH(a) >= carBottomH(b) + carTopH(b) || carBottomH(b) >= carBottomH(a) + carTopH(a);
 }
 function clampCity(p) {
@@ -22271,13 +22273,15 @@ function buildSpatialGrid() {
   rebuildNpcGrid();
 }
 // 快速建筑碰撞：只检查附近格子的建筑
-function collideBuildingsFast(p, r, feetY) {
+function collideBuildingsFast(p, r, feetY, forVehicle) {
   _gridAround(p.x, p.z, r + GRID_CELL, _gridCellsBld);
   // 【fix498】和玩家步行路径一致的高度双界过滤，仅当调用点传入 feetY 时启用：
   // 盒底高于『脚 + 1.8m』的悬空装饰盒（楼顶尖顶/天线/天桥）不再在地面挡路。
   // 省略 feetY 的旧调用点保持纯 2D 行为，零回归风险。
   const _fy = (typeof feetY === 'number') ? feetY : null;
   for (const ci of _gridCellsBld) for (const b of _gridBld[ci]) {
+    // 【fix650】开车上州署踏道时，台基和门前台阶是坡面而不是墙；行人仍照常碰撞。
+    if (forVehicle && yamenVehiclePassBox(b)) continue;
     if (_fy !== null && !(_fy < b.top - 0.3 && _fy > (b.bottom || 0) - 1.8)) continue;
     circleVsAABB(p, r, b);
   }
@@ -22391,10 +22395,35 @@ function vehicleFloorY(x, z, groundY) {
   }
   return best;
 }
+// ===== 【fix650·2026-12-06·用户："州署这里车子卡不上去"】 =====
+// 根因：荷芷署整座院子在 buildYamen 里挂到 YG(position.y=2.6) 上，石台基/台阶的碰撞盒
+// 顶面到了 5.1~5.18m；但 terrainHeight 在署院仍返回 0。车只读 terrainHeight →
+// ① 车在台阶下按 y=0 贴地，② 台基和门前 6 级 det 台阶被当成一堵竖墙，所以永远上不去。
+// 这里补一条专门给车用的高度面：南面 26m 宽踏道从街面 0 平滑抬到台面 5.10m，
+// 院墙以内统一按 5.10m 贴地（再加 __FLOORS 的 5.17m 甬道），行人逻辑完全不变。
+const YAMEN_CAR_X0 = 1880, YAMEN_CAR_X1 = 2170;
+const YAMEN_CAR_STAIR_X0 = 2011, YAMEN_CAR_STAIR_X1 = 2039;
+const YAMEN_CAR_Z0 = -124, YAMEN_CAR_Z1 = -135.5, YAMEN_CAR_TOP = 5.10;
+function yamenVehicleGroundY(x, z) {
+  if (x > YAMEN_CAR_X0 && x < YAMEN_CAR_X1 && z <= -135 && z > -840) return YAMEN_CAR_TOP;
+  if (x >= YAMEN_CAR_STAIR_X0 && x <= YAMEN_CAR_STAIR_X1 && z <= YAMEN_CAR_Z0 && z > YAMEN_CAR_Z1) {
+    const t = (YAMEN_CAR_Z0 - z) / (YAMEN_CAR_Z0 - YAMEN_CAR_Z1);
+    return YAMEN_CAR_TOP * t;
+  }
+  return -Infinity;
+}
+// 台基主体与门前 6 级 det 台阶对行人是实体（walk 要能踩上去），但对车只是"地面"：
+// 开车经过踏道时跳过这些盒子的水平碰撞，否则车被自己的坡道挡住。
+function yamenVehiclePassBox(b) {
+  return !!(b && b.maxX > YAMEN_CAR_STAIR_X0 && b.minX < YAMEN_CAR_STAIR_X1 &&
+            b.maxZ > -137 && b.minZ < -123 && b.top > 2.4 && b.top < 5.6);
+}
 // 【fix596】车辆贴地统一入口：普通坡地立刻跟 terrainHeight，只有 x>900 的抬高地坪做 8m/s 平滑。
 // 返回 ground=当前地形/台基高度，floor=车辆实际脚下高度（含抬高地坪平滑）。
 function vehicleGroundFollowY(x, z, prevFloorY, dt) {
   let ground = terrainHeight(x, z);
+  const _yg = yamenVehicleGroundY(x, z);
+  if (_yg > ground) ground = _yg;
   // 【fix499】中镇山祠堂台基：车按 terrainHeight 会埋进青砖月台，这里补台基高度。
   if (typeof window.__zzTerraceY === 'function') {
     const _terr = window.__zzTerraceY(x, z);
@@ -32826,16 +32855,20 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     const _ncDrive = p.x > 900;
     const _carFeetY = currentCar.group ? currentCar.group.position.y : terrainHeight(p.x, p.z);
     // 【fix498】传车辆底盘高度，过滤掉楼顶装饰盒在地面形成的空气墙（和玩家步行一致）
-    collideBuildingsFast(p, currentCar.radius, _carFeetY);
+    // 【fix650】第 4 个参数告诉碰撞：州署踏道的台基/台阶是车用坡面，不是竖墙。
+    collideBuildingsFast(p, currentCar.radius, _carFeetY, true);
     if (_ncDrive) {
       // 新城建筑：复用步行路径的 LH_BLD 线性兜底，并沿用它对高度的过滤（门楣/屋檐不挡地面车）
       for (const b of LH_BLD) {
+        if (yamenVehiclePassBox(b)) continue;   // 【fix650】州署踏道：车从坡面上去，别被台基盒子顶回来
         if (_carFeetY >= b.top - 0.3 || _carFeetY <= (b.minY || 0) - 0.6) continue;
         circleVsAABB(p, currentCar.radius, { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ });
       }
     }
     const _impact = Math.hypot(p.x - _pbx, p.z - _pbz);
     if (_impact > 0.05 && Math.abs(speed.v) > 5) { const _dmg = Math.min(5, Math.floor(_impact * 10 + Math.abs(speed.v) * 0.1)); if (_dmg >= 1 && carHitCooldown(currentCar, 0.4)) { damageCar(currentCar, _dmg); collisionSfx('scrape'); if (currentCar && !currentCar.exploded) spawnBurst(currentCar.x, currentCar.z, 0xffaa33, 8); } }
+    // 【fix650】撞击可能在本帧把车打爆并清掉 currentCar；后续车辆/残骸碰撞不能再解引用 null。
+    if (!currentCar || currentCar.exploded) return;
     if (_ncDrive) {
       // 新城车 / 残骸：线性扫描所有车辆（cars + traffic + policeCars），距离+垂直双重过滤
       const _allVeh = [cars, traffic, policeCars];
@@ -39649,6 +39682,8 @@ const byName = {};
 if (location.search.indexOf('dbg') >= 0) {
   window.__CF = {
     scene: scene, camera: camera, person: person,
+    cars: cars,                       // 【fix650】调试：CDP 里把车挪到州署踏道前做真实驾驶验证
+    car: function () { return currentCar; },
     tg: function (x, z, yaw, pitch, ly) {
       var gy = (typeof personGroundY === 'function') ? personGroundY(x, z) : terrainHeight(x, z);
       person.position.set(x, (ly === undefined ? gy : ly), z);
