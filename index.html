@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261207-fix648-city-heli-dmg">
+<meta name="cf-build" content="20261206-fix649-visible-building-variety">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -2722,7 +2722,12 @@ function _makeBuildingTextureBody(style) {
     green:    ['#4a6b45', '#42603d', '#52764c', '#3a5636'],   // 垂直绿化（阳台爬藤）
     // 【fix647·2026-12-06·用户："楼房样式来来回回就是这几种，太单一"】再加两种辨识度高的外立面
     artdeco:  ['#d9cdb4', '#cfc2a6', '#e2d7c0', '#c4b699'],   // 装饰艺术：米色石材 + 竖向壁柱 + 金属线脚
-    grid:     ['#e9edf1', '#dfe4ea', '#f2f5f8', '#d3dae1']    // 白色框架 + 深色玻璃幕墙（现代办公）
+    grid:     ['#e9edf1', '#dfe4ea', '#f2f5f8', '#d3dae1'],   // 白色框架 + 深色玻璃幕墙（现代办公）
+    // 【fix649】再补四种：小楼的抹灰白墙 / 青灰石板，以及两种彩色玻璃幕墙（原来高层全是同一款深蓝）
+    plaster:  ['#e6e0d4', '#dcd5c7', '#efe9de', '#d2cabb'],   // 米白抹灰 + 深色勒脚
+    slate:    ['#5a6068', '#525860', '#666d75', '#4a5057'],   // 青灰石板墙
+    greenglass:['#2f6f5f', '#2a6656', '#377a6a', '#24594b'],  // 绿玻璃幕墙
+    bronzeglass:['#6b5433', '#634d2e', '#77603c', '#57432a']  // 古铜玻璃幕墙
   };
   const wall = palettes[style];
   ctx.fillStyle = wall[Math.floor(Math.random() * wall.length)]; ctx.fillRect(0, 0, 128, 192);
@@ -2932,6 +2937,30 @@ function _makeBuildingTextureBody(style) {
     ctx.fillStyle = 'rgba(50,58,64,0.95)'; ctx.fillRect(0, 120, 128, 4);
     for (let x = 8; x < 128; x += 20) for (let y = 16; y < 40; y += 12) pane(x, y, 14, 8, Math.random() < 0.3);
     ctx.fillStyle = 'rgba(30,34,38,0.85)'; ctx.fillRect(38, 150, 52, 42);
+  } else if (style === 'plaster') {
+    // 【fix649】米白抹灰小楼：上部抹灰 + 深色勒脚 + 深木窗框 + 外挑窗台
+    for (let y = 0; y < 150; y += 26) for (let x = 10; x < 128; x += 30) {
+      ctx.fillStyle = 'rgba(70,52,36,0.9)'; ctx.fillRect(x - 1, y - 1, 16, 20);
+      pane(x, y, 14, 18, Math.random() < 0.3);
+      ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(x - 2, y + 19, 18, 2);   // 外挑窗台
+    }
+    ctx.fillStyle = 'rgba(90,84,76,0.55)'; ctx.fillRect(0, 150, 128, 42);              // 石砌勒脚
+    for (let y = 150; y < 192; y += 10) { ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(0, y, 128, 1); }
+    ctx.fillStyle = 'rgba(48,40,32,0.92)'; ctx.fillRect(46, 156, 36, 36);              // 门
+  } else if (style === 'slate') {
+    // 【fix649】青灰石板楼：错缝石板 + 窄高窗 + 铁艺窗栅
+    for (let y = 0; y < 192; y += 12) {
+      ctx.fillStyle = 'rgba(0,0,0,0.14)'; ctx.fillRect(0, y, 128, 1.5);
+      const off = ((y / 12) % 2) * 14;
+      for (let x = off; x < 128; x += 28) { ctx.fillStyle = 'rgba(0,0,0,0.10)'; ctx.fillRect(x, y, 1.2, 12); }
+    }
+    for (let y = 12; y < 140; y += 30) for (let x = 16; x < 128; x += 36) {
+      ctx.fillStyle = 'rgba(18,20,24,0.92)'; ctx.fillRect(x - 1, y - 1, 12, 22);
+      pane(x, y, 10, 20, Math.random() < 0.24);
+      ctx.strokeStyle = 'rgba(30,32,36,0.85)'; ctx.lineWidth = 1;                       // 铁艺窗栅
+      for (let k = 1; k < 3; k++) { ctx.beginPath(); ctx.moveTo(x + k * 3.3, y); ctx.lineTo(x + k * 3.3, y + 20); ctx.stroke(); }
+    }
+    ctx.fillStyle = 'rgba(24,26,30,0.92)'; ctx.fillRect(50, 152, 28, 40);
   } else if (style === 'artdeco') {
     // 【fix647】装饰艺术（Art Deco）：米色石材墙 + 竖向壁柱 + 阶梯收分的窗洞 + 深色金属线脚
     for (let x = 0; x < 128; x += 26) {
@@ -3077,16 +3106,18 @@ function makeLamp() {
 }
 
 // 人字顶（小屋斜屋顶 + 烟囱）
-function addGableRoof(x, gy, z, w, d, h) {
-  const roofM = BLD_M_ROOF, chimM = BLD_M_CHIM;
-  const half = w * 0.5 + 0.6, tilt = 0.62, len = d + 0.6;
+function addGableRoof(x, gy, z, w, d, h, roofM, tiltIn, chimM) {
+  const rm = roofM || BLD_M_ROOF;
+  const cm = chimM || BLD_M_CHIM;
+  // 坡度也随机（0.44~0.78）：陡坡/缓坡的剪影差别比换色更明显
+  const half = w * 0.5 + 0.6, tilt = tiltIn || 0.62, len = d + 0.6;
   for (const sgn of [1, -1]) {
-    const s = new THREE.Mesh(new THREE.BoxGeometry(half * 1.05, 0.12, len), roofM);
+    const s = new THREE.Mesh(new THREE.BoxGeometry(half * 1.05, 0.12, len), rm);
     s.rotation.z = -sgn * tilt;
     s.position.set(x + sgn * half * 0.5 * Math.cos(tilt), gy + h + half * 0.5 * Math.sin(tilt), z);
     scene.add(s);
   }
-  const chim = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.0, 0.5), chimM);
+  const chim = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.0, 0.5), cm);
   chim.position.set(x + w * 0.2, gy + h + 0.5, z); scene.add(chim);
 }
 
@@ -3173,6 +3204,25 @@ const BLD_M_PYR   = new THREE.MeshLambertMaterial({ color: 0x8a3b2f });   // 居
 const BLD_M_TANK  = new THREE.MeshLambertMaterial({ color: 0x7a7a7a });   // 屋顶水箱
 const BLD_M_ROOF  = new THREE.MeshLambertMaterial({ color: 0x9a4a3a });   // 人字屋顶瓦
 const BLD_M_CHIM  = new THREE.MeshLambertMaterial({ color: 0x8a6d3b });   // 烟囱
+// 【fix649·2026-12-06·用户："我看这建筑外观没有什么变化啊"（截图里成片一模一样的红坡顶小楼）】
+// 根因：坡屋顶只有 BLD_M_ROOF **一个**共享材质，全城小楼/联排都是同一种红瓦；
+// 上一版加的贴图变体只改了窗格亮灯，远看几乎没差别，所以"看着没变化"。
+// 这里补 5 种屋顶材质（深灰石板 / 深棕木瓦 / 青灰金属 / 苔绿瓦 / 暗红紫），
+// 全部是模块级共享材质，静态合批照旧，不增加 draw call。
+// ⚠️ BLD_M_CHIM 必须先定义，否则下面数组在 TDZ 里读它会直接让游戏启动失败。
+const BLD_M_ROOFS = [
+  BLD_M_ROOF,
+  new THREE.MeshLambertMaterial({ color: 0x565c63 }),   // 深灰石板瓦
+  new THREE.MeshLambertMaterial({ color: 0x6b4a33 }),   // 深棕木瓦
+  new THREE.MeshLambertMaterial({ color: 0x3f6b72 }),   // 青灰金属瓦
+  new THREE.MeshLambertMaterial({ color: 0x4a6b45 }),   // 苔绿琉璃
+  new THREE.MeshLambertMaterial({ color: 0x7a4b57 })    // 暗红紫陶瓦
+];
+const BLD_M_CHIMS = [
+  BLD_M_CHIM,
+  new THREE.MeshLambertMaterial({ color: 0x6d6660 }),
+  new THREE.MeshLambertMaterial({ color: 0x8a5a44 })
+];
 const BLD_M_POLE  = new THREE.MeshLambertMaterial({ color: 0x6b4f2a });   // 遮阳棚立柱
 
 // 遮阳棚：红白条纹斜篷（小房子门口）
@@ -3279,9 +3329,9 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
     const R = Math.random();
     if (tier < 0.15) {
       // —— 摩天楼群：玻璃塔 / 退台塔 / 圆柱塔 / 双塔连廊 ——
-      if (R < 0.34)      { kind = 'sky';     style = (Math.random() < 0.5 ? 'tower' : 'glass'); }
-      else if (R < 0.58) { kind = 'stepped'; style = (Math.random() < 0.55 ? 'tower' : 'blueglass'); }
-      else if (R < 0.80) { kind = 'round';   style = (Math.random() < 0.6 ? 'blueglass' : 'glass'); }
+      if (R < 0.34)      { kind = 'sky';     style = ['tower', 'glass', 'greenglass', 'bronzeglass'][Math.random() * 4 | 0]; }
+      else if (R < 0.58) { kind = 'stepped'; style = ['tower', 'blueglass', 'greenglass', 'bronzeglass'][Math.random() * 4 | 0]; }
+      else if (R < 0.80) { kind = 'round';   style = ['blueglass', 'glass', 'greenglass', 'bronzeglass'][Math.random() * 4 | 0]; }
       else               { kind = 'twin';    style = (Math.random() < 0.5 ? 'tower' : 'marble'); }
       w = 11 + Math.random() * 6; d = 11 + Math.random() * 6; h = 26 + Math.random() * 28;
     } else if (tier < 0.32) {
@@ -3292,7 +3342,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
     } else if (tier < 0.58) {
       // —— 居民楼：老砖 / 涂料 / 混凝土 / 维多利亚 / 大理石 / 垂直绿化 / 陶土 ——
       kind = 'apt';
-      style = ['brick', 'painted', 'concrete', 'victorian', 'marble', 'green', 'terracotta'][Math.random() * 7 | 0];
+      style = ['brick', 'painted', 'concrete', 'victorian', 'marble', 'green', 'terracotta', 'grid', 'artdeco', 'plaster', 'slate'][Math.random() * 11 | 0];
       w = 13 + Math.random() * 7; d = 11 + Math.random() * 6; h = 10 + Math.random() * 11;
     } else if (tier < 0.70) {
       // —— 联排住宅：一排 3~4 个窄单元，各自屋顶 ——
@@ -3307,7 +3357,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
     } else {
       // —— 小房子：商铺 / 木屋 / 砖房 / 石屋 / 陶土 ——
       kind = 'house';
-      style = ['shop', 'wood', 'brick', 'stone', 'terracotta'][Math.random() * 5 | 0];
+      style = ['shop', 'wood', 'brick', 'stone', 'terracotta', 'plaster', 'slate'][Math.random() * 7 | 0];
       w = 8 + Math.random() * 5; d = 7 + Math.random() * 5; h = 4.5 + Math.random() * 3.5;
     }
     // 【fix44】同一街区的第二栋起，只放小体量。
@@ -3316,7 +3366,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
     // 强制降级为小房子后，密度回来、且依然不重叠。
     if (k > 0 && (kind === 'slab' || kind === 'row' || kind === 'twin' || kind === 'round' || kind === 'corner')) {
       kind = 'house';
-      style = ['shop', 'wood', 'brick', 'stone', 'terracotta'][Math.random() * 5 | 0];
+      style = ['shop', 'wood', 'brick', 'stone', 'terracotta', 'plaster', 'slate'][Math.random() * 7 | 0];
       w = 8 + Math.random() * 5; d = 7 + Math.random() * 5; h = 4.5 + Math.random() * 3.5;
     }
     // 【fix44】位置改成"可重试"：选好建筑类型后只重试坐标，直到本街区内不与人重叠。
@@ -3458,6 +3508,10 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
       }
       buildings.push({ minX: bx - w * 0.2 - w * 0.15, maxX: bx - w * 0.2 + w * 0.15, minZ: bz - d * 0.25, maxZ: bz + d * 0.25, bottom: gy + h, top: gy + h + 2.5 });
     } else if (kind === 'row') {
+      // 【fix649】整排共用一种屋顶材质与坡度
+      var rowRoofM = BLD_M_ROOFS[(Math.random() * BLD_M_ROOFS.length) | 0];
+      var rowChimM = BLD_M_CHIMS[(Math.random() * BLD_M_CHIMS.length) | 0];
+      var rowTilt = 0.46 + Math.random() * 0.3;
       // —— 联排住宅：3~4 个窄单元并排，各自高度略有差、各自人字顶 ——
       const n = 3 + (Math.random() * 2 | 0), uw = w / n;
       for (let i = 0; i < n; i++) {
@@ -3469,7 +3523,7 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
         u.position.set(ux, gy + uh / 2, bz); scene.add(u);
         // 单元间距只有 uw，而 addGableRoof 内部会给檐口留 +0.6 余量，
         // 所以这里用 0.78 而不是 0.95 —— 否则相邻单元的屋顶斜板会互相穿插。
-        addGableRoof(ux, gy, bz, uw * 0.78, d, uh);
+        addGableRoof(ux, gy, bz, uw * 0.78, d, uh, rowRoofM, rowTilt, rowChimM);
       }
     } else if (kind === 'corner') {
       // —— 转角楼：主体 + 朝街角切一刀的斜面 + 底部骑楼檐口 ——
@@ -3483,7 +3537,11 @@ blockMids.forEach(mx => blockMids.forEach(mz => {
       eave.position.set(bx, gy + 3.4, bz); scene.add(eave);      // 骑楼/雨篷线
       buildings.push({ minX: bx - w * 0.26, maxX: bx + w * 0.26, minZ: bz - d * 0.26, maxZ: bz + d * 0.26, bottom: gy + 3.4, top: gy + 3.75 });
     } else {
-      addGableRoof(bx, gy, bz, w, d, h);   // 小房子人字顶
+      // 【fix649】每栋小房子随机屋顶色 / 坡度 / 烟囱色
+      addGableRoof(bx, gy, bz, w, d, h,
+        BLD_M_ROOFS[(Math.random() * BLD_M_ROOFS.length) | 0],
+        0.44 + Math.random() * 0.34,
+        BLD_M_CHIMS[(Math.random() * BLD_M_CHIMS.length) | 0]);   // 小房子人字顶
     }
     // 【fix647】平顶楼补屋顶细节（人字顶小屋、摩天楼/退台/圆柱/双塔已有自己的顶部造型）
     if (kind === 'apt' || kind === 'slab' || kind === 'corner' || kind === 'house') {
@@ -3686,7 +3744,10 @@ var MAIN_ROAD_DASHES = markMainRoads();
       chim.position.set(x - w * 0.22, gy + h + 0.55, z); scene.add(chim);
       buildings.push({ minX: x - 0.3, maxX: x + 0.3, minZ: z - 0.3, maxZ: z + 0.3, bottom: gy + h, top: gy + h + 1.1 });
     } else {
-      addGableRoof(x, gy, z, w, d, h);
+      addGableRoof(x, gy, z, w, d, h,
+        BLD_M_ROOFS[(Math.random() * BLD_M_ROOFS.length) | 0],
+        0.44 + Math.random() * 0.34,
+        BLD_M_CHIMS[(Math.random() * BLD_M_CHIMS.length) | 0]);
     }
     buildings.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, bottom: gy, top: gy + h + 0.4 });
   }
