@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261206-fix656-tour-bus-jump">
+<meta name="cf-build" content="20261206-fix657-tour-bus-more-stops">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -17103,6 +17103,8 @@ window.__tourDebug = function () {
     busPos: window.__tourBus ? [window.__tourBus.x, window.__tourBus.z] : null,
     state: q ? q.state : null, phase: q ? q.phase : null,
     checkpoint: q ? q.checkpointIndex : null,
+    stops: q ? (q.stopNames || null) : null, total: q ? (q.progressTotal || 0) : 0,
+    timeLeft: q ? +(q.timeLimit - (q.elapsed || 0)).toFixed(1) : null,
     gold: gold, guide: !!(ACHY && ACHY.done && ACHY.done.guide),
     respawnIn: +tourBusRespawnIn.toFixed(2),
     driving: !!(state === 'drive' && currentCar === window.__tourBus),
@@ -17295,24 +17297,36 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
   QUESTS.push(race);
 
   // ---------- 【fix653】任务：州署观光车 ----------
+  // 【fix657·2026-12-06·用户："设置的点位太少了"】
+  // 根因：原来只有 4 站，且绕过了牌坊/城楼/大门/戒石亭/知州宅/后花园等主要景点。
+  // 修复：扩到 10 站，沿中轴由南到北逐进串联，最后回到门口；站点半径 12m，
+  //       大殿/牌坊/亭子无法穿车时可从两侧甬道绕行触发，不需要钻进建筑碰撞盒。
   const TOUR_STOPS = [
-    [2025, -220, '仪门'],
-    [2025, -392, '亲民堂前'],
-    [2025, -535, '退思堂前'],
+    [2030, -152, '古荷名郡牌坊'],
+    [2025, -196, '州治门楼'],
+    [2025, -262, '荷芷署大门'],
+    [2025, -320, '仪门'],
+    [2034, -372, '戒石亭'],
+    [2025, -435, '亲民堂前广场'],
+    [2025, -546, '退思堂前'],
+    [2025, -620, '知州宅前'],
+    [2025, -812, '后花园凉亭'],
     [2025, -120, '州署门口']
   ];
   const tour = {
     id: 'tourYamen', name: '州署观光', state: 'available', completed: false, repeatable: true,
-    initialPhase: 'board', phase: 'board', elapsed: 0, timeLimit: 180,
+    initialPhase: 'board', phase: 'board', elapsed: 0, timeLimit: 240,
     checkpointIndex: 0, progressTotal: TOUR_STOPS.length, progressValue: 0,
     stopNames: TOUR_STOPS.map(s => s[2]),
     x: 2025, z: -120, checkpoints: null, tourBus: null,
     desc: '州署门口停着一辆高耐久观光车，车上坐着游客。\n\n' +
-          '接任务后开上观光车，依次经过仪门、亲民堂前、退思堂前，最后回到州署门口。\n' +
-          '全程 180 秒；开车时按空格（手机点「跳」）能让观光车起跳。\n' +
+          '接任务后开上观光车，按“古荷名郡牌坊 → 州治门楼 → 荷芷署大门 → 仪门 → 戒石亭 → ' +
+          '亲民堂前广场 → 退思堂 → 知州宅 → 后花园凉亭 → 州署门口”的顺序游览，共 10 站。\n' +
+          '牌坊、碑亭、大殿不能穿车时，从两侧走廊绕过、靠近光柱 12 米内即可打卡。\n' +
+          '全程 240 秒；开车时按空格（手机点「跳」）能让观光车起跳。\n' +
           '中途下车或观光车爆炸都会失败，爆炸还要赔乘客医药费 ' + TOUR_MED_FEE + ' 金币。',
-    rewardGold: 2600, rewardXp: 420,
-    rewardText: '2600 金币　+　420 经验',
+    rewardGold: 3600, rewardXp: 600,
+    rewardText: '3600 金币　+　600 经验',
     objectiveText() {
       if (this.phase === 'board') return '① 走到州署门口，开上黄色观光车';
       if (this.phase === 'touring') return '② 载着乘客游览：' + this.checkpointIndex + ' / ' + TOUR_STOPS.length + ' 站';
