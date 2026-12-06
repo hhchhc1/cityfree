@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261206-fix654-tour-guide-no-popup">
+<meta name="cf-build" content="20261206-fix655-yamen-ground-ramp">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -20557,7 +20557,10 @@ function updateGrapple(dt) {
       // 爬回地面
       // 【fix388】爬回地面的落点：原来直接写 bottom+0.05（可能是 0），在衙署里就等于钻到台面下
       person.position.y = bottom + 0.05;
-      if (person.position.x > 1876 && person.position.x < 2174 && person.position.z < -82 && person.position.z > -846 && person.position.y < 2.95) person.position.y = 2.95;
+      // 【fix655】衙署落地点改成按实际地面高度兜底，不再把 z<-82 一律钉在 2.95m
+      if (person.position.x > 1876 && person.position.x < 2174 && person.position.z < -124 && person.position.z > -846) {
+        person.position.y = Math.max(person.position.y, personGroundY(person.position.x, person.position.z));
+      }
       releaseGrapple(); onGround = true;
     }
     return;
@@ -38625,14 +38628,19 @@ m4a.position.set(AX, BASE + 0.18, -141);
     const _YB = 2.6, _WTOP = 2.6 + 9.2;
     linhaiHeight = function (x, z) {
       let h = _lh0(x, z);
+      // 【fix655·2026-12-06·用户："怎么一走近州署，就自动抬高？？"】
+      // 根因：这里原来把 z<-80 整片当成 2.6m 台地，人走到大门外 40 多米就凭空抬升 2.6m；
+      // 真实踏道是 z=-124~-135.5（fix650 的车辆坡道面），台面顶 5.10m。
+      // 现在门外 (z>-124) 一律保持街面 0，进门沿踏道平滑升到 5.10m，行人与车辆同一高度面。
       if ((x > 1876 && x < 2174 && z < -80 && z > -844) || (x > 1782 && x < 1886 && z > -288 && z < -156) || (x > 2164 && x < 2268 && z > -288 && z < -156)) {
-        let bb = _YB;
-        // 【fix652】行人与车辆必须用同一块台基/踏道高度面。此前这里只给 2.6m，
-        // 而 fix650 的车用面是 5.10m，爆炸把人按 personGroundY 抛到 2.6m 时直接陷进
-        // 青石地面，相机穿模看起来像"人跑到别的地方"。现在直接复用车辆高度面。
+        let bb = (z <= -136) ? _YB : 0;
         const _yv = yamenVehicleGroundY(x, z);
         if (_yv > bb) bb = _yv;
-        if (z > -136 && !(x > 1880 && x < 2170)) { bb = _YB * (-124 - z) / 12; if (bb < 0) bb = 0; }
+        if (z > -136 && x > 1876 && x < 2174) {
+          const t = Math.max(0, Math.min(1, (-124 - z) / 12));
+          const ramp = YAMEN_CAR_TOP * t;
+          if (ramp > bb) bb = ramp;
+        }
         if (bb > h) h = bb;
       }
       let py = 0;
@@ -38667,9 +38675,15 @@ m4a.position.set(AX, BASE + 0.18, -141);
       const _th0 = terrainHeight;
       terrainHeight = function (x, z) {
         let h = _th0(x, z);
+        // 【fix655】与上面的 linhaiHeight 行人面保持一致：门外 z>-124 仍是街面 0，
+        // 踏道 -124~-136 平滑升到 5.10m。旧写法让跳跃/钩爪落地判定提前吃 2.6m 台地。
         if ((x > 1876 && x < 2174 && z < -80 && z > -844) || (x > 1782 && x < 1886 && z > -288 && z < -156) || (x > 2164 && x < 2268 && z > -288 && z < -156)) {
-          let bb = 2.6;
-          if (z > -136) { bb = 2.6 * (-124 - z) / 12; if (bb < 0) bb = 0; }
+          let bb = (z <= -136) ? 2.6 : 0;
+          if (z > -136 && x > 1876 && x < 2174) {
+            const t = Math.max(0, Math.min(1, (-124 - z) / 12));
+            const ramp = YAMEN_CAR_TOP * t;
+            if (ramp > bb) bb = ramp;
+          }
           if (bb > h) h = bb;
         }
         return h;
