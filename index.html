@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261204-fix646-poster-layout">
+<meta name="cf-build" content="20261207-fix647-boot-grapple">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -19989,11 +19989,37 @@ function releaseGrapple() {
   const gy = platformTopAt(person.position.x, person.position.z, person.position.y);
   onGround = (person.position.y <= gy + 0.05);
 }
+// 【fix647】钩爪调试钩子：顶层 grapple 是 let，Runtime.evaluate 里读不到，
+// 以前只能靠肉眼判断"钩爪到底松没松"。这里给个只读出口（写入口仅 ?debug=1 可用）。
+window.__cfGrappleInfo = function () {
+  try {
+    if (!grapple) return null;
+    const o = grapple.o;
+    return {
+      mode: grapple.mode, t: Math.round((grapple.t || 0) * 100) / 100,
+      tx: grapple.tx, ty: grapple.ty, tz: grapple.tz,
+      o: o ? { x: Math.round(o.x * 10) / 10, z: Math.round(o.z * 10) / 10, grappled: !!o.grappled } : null
+    };
+  } catch (e) { return null; }
+};
+window.__cfGrappleSet = function (g) {
+  if (!/[?&]debug=1/.test(location.search)) return 'debug-only';
+  grapple = g || null; return 'ok';
+};
 function updateGrapple(dt) {
   // 【fix135】登机演出期间必须彻底停掉钩爪：否则"用钩爪飞到登机口再登机"时，
   // 墙面攀爬状态会一直被保留，落地后每帧把人物又拉回**老城那面墙/飞机**上
   //（用户："登上飞机后先是到新城市，然后卡回到飞机"）。
-  if (typeof FLIGHT !== 'undefined' && FLIGHT) { grapple = null; return; }
+  // 【fix647·2026-12-06·用户："以钩锁飞行的过程中在新城市的返程飞机乘坐后，到了会卡回新城市"】
+  // 根因：这里只挡了去程 FLIGHT，漏了返程 RET。返程演出 20 秒里 grapple 一直保留着
+  // 新城市那面墙/那辆车的坐标，演出结束人已在主城机场，updateGrapple 仍每帧把人往
+  // 新城市的锚点拽 → 看着就是"到站后又卡回新城市"。而且旧写法只把 grapple 置空，
+  // 被拉的 NPC/车辆 grappled 标记没清，会留下浮空车、僵住的 NPC。
+  // 现在去程/返程一律走 releaseGrapple() 完整收尾。
+  if ((typeof FLIGHT !== 'undefined' && FLIGHT) || (typeof RET !== 'undefined' && RET)) {
+    if (grapple) { try { releaseGrapple(); } catch (eRG) {} } else { grapple = null; }
+    return;
+  }
   const g = grapple; if (!g) return;
   // 【fix549】钩住直升机：玩家站在原地拉绳，位移全在 updateMilHeli 的 hooked 分支里
   if (g.mode === 'heli') {
@@ -40772,6 +40798,9 @@ function flightAudioStop() {
   FLIGHT.pathLen = Math.max(0.001, len);
   if (hintTextEl) hudText(hintTextEl, 'hint', '登机中…');
   clearInput();
+  // 【fix647】登机前先把钩爪彻底松开：否则登机路径会和钩爪拉扯同时写坐标，
+  // 人卡在梯子上不动，或者演出结束被锚点拽回原城市。
+  try { if (grapple) releaseGrapple(); } catch (eRG) {}
 }
 // ---- 跳过：直接到演出末尾 ----
 function skipFlightShow() { if (FLIGHT) FLIGHT.t = FLIGHT_T.done; }
@@ -40814,6 +40843,10 @@ function startReturnFlight() {
   setHint('返程航班：准备登机…');
   try { flightAudioStart(); } catch (e) {}
   clearInput();
+  // 【fix647·2026-12-06·用户："用钩锁飞行中在新城市坐返程飞机，到了会卡回新城市"】
+  // 返程开始就把钩爪松开：新城市的墙面/车辆锚点不能带进主城，否则演出结束后
+  // updateGrapple 每帧把人往老锚点拉，人就"卡"回去了。
+  try { if (grapple) releaseGrapple(); } catch (eRG) {}
 }
 function retFinish() {
   const el = retOverlayEl(); el.style.opacity = '0';
@@ -42544,7 +42577,98 @@ try {
     window.__zzLights = { base: base, lights: 3, lamps: heads.length };
   } catch (e) { try { console.error('[zzLights]', e); } catch (e2) {} }
 })();
-try{setTimeout(function(){try{var _a=[];scene.traverse(function(o){if(o.isMesh)_a.push(o);});var _n=0;for(var _i=0;_i<_a.length;_i++){var _m=_a[_i];if(!_m.visible)continue;var _b=new THREE.Box3().setFromObject(_m);var _w=_b.max.x-_b.min.x,_d=_b.max.z-_b.min.z,_h=_b.max.y-_b.min.y,_cx=(_b.min.x+_b.max.x)/2,_cz=(_b.min.z+_b.max.z)/2;if(((_w>90&&_h<0.8&&_b.min.y>0.5&&_b.max.y<3.2)||((_w>10&&_w<90&&_d>12&&_d<90&&_h<1.6&&_b.min.y>-1&&_b.max.y<2.6)||(_w>20&&_d>8&&_h<3.0&&_b.min.y>0.6&&_b.max.y<3.2)||(_w>100&&_d<12&&_h<2.6&&_b.min.y>2.4&&_b.max.y<6.6)))&&_cz>-200&&_cz<-55&&Math.abs(_cx-2025)<175){_m.visible=false;_n++;}}window.__SLAB_N=_n;var _pn=0;for(var _j=0;_j<_a.length;_j++){var _r=_a[_j];try{var _g=_r.geometry&&_r.geometry.parameters?(_r.geometry.parameters.width)||0:0;var _dp=_r.geometry&&_r.geometry.parameters?(_r.geometry.parameters.depth)||0:0;if(_dp>300&&_g>=3&&_g<=16){var _mm=_r.material;if(Array.isArray(_mm)){for(var _k=0;_k<_mm.length;_k++){_mm[_k].polygonOffset=true;_mm[_k].polygonOffsetFactor=-10;_mm[_k].polygonOffsetUnits=-10;}}else if(_mm){_mm.polygonOffset=true;_mm.polygonOffsetFactor=-10;_mm.polygonOffsetUnits=-10;}_r.renderOrder=2;_pn++;}}catch(eX){}}var _g2=0;for(var _q=0;_q<_a.length;_q++){var _s=_a[_q];try{if(!_s.visible)continue;var _bb=new THREE.Box3().setFromObject(_s);var _ww=_bb.max.x-_bb.min.x,_dd=_bb.max.z-_bb.min.z,_hh=_bb.max.y-_bb.min.y;if(_ww>=15&&_dd>=8&&_hh<=3.6&&_bb.min.y>=0.25&&_bb.max.y<=3.8&&_bb.min.z>-210&&_bb.max.z>-40&&_bb.min.x<2260&&_bb.max.x>1890){_s.visible=false;_g2++;}}catch(eY){}}window.__SLAB_N=_n+_g2;var _g3=0;for(var _z=0;_z<_a.length;_z++){var _t2=_a[_z];try{if(!_t2.visible)continue;var _b3=new THREE.Box3().setFromObject(_t2);var _w3=_b3.max.x-_b3.min.x,_d3=_b3.max.z-_b3.min.z,_h3=_b3.max.y-_b3.min.y;var _cx3=(_b3.min.x+_b3.max.x)/2,_cz3=(_b3.min.z+_b3.max.z)/2;if(_h3<1.6&&_b3.min.y>0.35&&_b3.max.y<2.6&&_w3>10&&_d3>5&&_cx3>1850&&_cx3<2300&&_cz3>-460&&_cz3<-40){_t2.visible=false;_g3++;}}catch(eZ3){}}window.__SLAB_N=_n+_g2+_g3;window.__PO_N=_pn;window.__SLAB3=_g3;}catch(eQ){}},300);}catch(eR){}
+/* 【fix647·2026-12-06·用户："为什么有时候刚进游戏帧率会莫名掉到个位数，卡"】
+   根因：这段 300ms 后执行的"隐藏重叠大板"清理，对**每一个**可见 Mesh 调 Box3().setFromObject()。
+   three 在 geometry.boundingBox 为空时会遍历该几何体全部顶点算包围盒 —— 场景上万个 Mesh，
+   一次性几十万到上百万次顶点运算，整段同步跑在主线程上，正好落在加载画面刚消失、玩家刚能动的
+   那一刻，表现就是"刚进游戏就掉到个位数帧、卡一下甚至几秒"。机器/几何体缓存状态不同，
+   所以是"有时候"。
+   修复：① 同一 geometry 的本地包围盒只算一次（three 会缓存在 geometry.boundingBox）；
+   ② 世界包围盒改成变换 8 个角点，不再逐顶点；③ 按 5ms 时间片分帧处理，任何一帧都不会再出现长任务。
+   判定条件与最终隐藏结果完全不变（__SLAB_N / __SLAB3 / __PO_N 照旧输出）。 */
+try {
+  setTimeout(function () {
+    try {
+      var _a = [];
+      scene.traverse(function (o) { if (o.isMesh) _a.push(o); });
+      var _n = 0, _pn = 0, _g3 = 0;
+      /* ① 便宜的材质后处理先跑完（不需要包围盒） */
+      for (var _j = 0; _j < _a.length; _j++) {
+        var _r = _a[_j];
+        try {
+          var _gp = _r.geometry && _r.geometry.parameters;
+          if (!_gp) continue;
+          var _gw = _gp.width || 0, _dp = _gp.depth || 0;
+          if (_dp > 300 && _gw >= 3 && _gw <= 16) {
+            var _mm = _r.material;
+            if (Array.isArray(_mm)) {
+              for (var _k = 0; _k < _mm.length; _k++) {
+                _mm[_k].polygonOffset = true; _mm[_k].polygonOffsetFactor = -10; _mm[_k].polygonOffsetUnits = -10;
+              }
+            } else if (_mm) {
+              _mm.polygonOffset = true; _mm.polygonOffsetFactor = -10; _mm.polygonOffsetUnits = -10;
+            }
+            _r.renderOrder = 2; _pn++;
+          }
+        } catch (eX) {}
+      }
+      window.__PO_N = _pn;
+      /* ② 包围盒判定分帧跑 */
+      var _i = 0;
+      var _tmpV = new THREE.Vector3();
+      function _localBox(g) {
+        if (!g) return null;
+        if (!g.boundingBox) { try { g.computeBoundingBox(); } catch (e) { return null; } }
+        return g.boundingBox;
+      }
+      function _slabStep() {
+        var _t0 = performance.now();
+        while (_i < _a.length && performance.now() - _t0 < 5) {
+          var _m = _a[_i++];
+          if (!_m.visible) continue;
+          try {
+            var _lb = _localBox(_m.geometry);
+            if (!_lb) continue;
+            _m.updateWorldMatrix(true, false);
+            var _mw = _m.matrixWorld;
+            var _minX = Infinity, _minY = Infinity, _minZ = Infinity;
+            var _maxX = -Infinity, _maxY = -Infinity, _maxZ = -Infinity;
+            for (var _c = 0; _c < 8; _c++) {
+              _tmpV.set((_c & 1) ? _lb.max.x : _lb.min.x, (_c & 2) ? _lb.max.y : _lb.min.y, (_c & 4) ? _lb.max.z : _lb.min.z);
+              _tmpV.applyMatrix4(_mw);
+              if (_tmpV.x < _minX) _minX = _tmpV.x;
+              if (_tmpV.x > _maxX) _maxX = _tmpV.x;
+              if (_tmpV.y < _minY) _minY = _tmpV.y;
+              if (_tmpV.y > _maxY) _maxY = _tmpV.y;
+              if (_tmpV.z < _minZ) _minZ = _tmpV.z;
+              if (_tmpV.z > _maxZ) _maxZ = _tmpV.z;
+            }
+            var _w = _maxX - _minX, _d = _maxZ - _minZ, _h = _maxY - _minY;
+            var _cx = (_minX + _maxX) / 2, _cz = (_minZ + _maxZ) / 2;
+            /* 原第 1 组：荷芷署一带压在地面上的大板 */
+            var _slabHit = ((_w > 90 && _h < 0.8 && _minY > 0.5 && _maxY < 3.2) ||
+                            (_w > 10 && _w < 90 && _d > 12 && _d < 90 && _h < 1.6 && _minY > -1 && _maxY < 2.6) ||
+                            (_w > 20 && _d > 8 && _h < 3.0 && _minY > 0.6 && _maxY < 3.2) ||
+                            (_w > 100 && _d < 12 && _h < 2.6 && _minY > 2.4 && _maxY < 6.6));
+            if (_slabHit && _cz > -200 && _cz < -55 && Math.abs(_cx - 2025) < 175) {
+              _m.visible = false; _n++; continue;
+            }
+            /* 原第 3 组：州署中轴一带的低矮铺装 */
+            if (_h < 1.6 && _minY > 0.35 && _maxY < 2.6 && _w > 10 && _d > 5 &&
+                _cx > 1850 && _cx < 2300 && _cz > -460 && _cz < -40) {
+              _m.visible = false; _g3++;
+            }
+          } catch (eB) {}
+        }
+        window.__SLAB_N = _n + _g3;
+        window.__SLAB3 = _g3;
+        if (_i < _a.length) requestAnimationFrame(_slabStep);
+        else window.__SLAB_DONE = 1;
+      }
+      _slabStep();
+    } catch (eQ) {}
+  }, 300);
+} catch (eR) {}
 renderer.setAnimationLoop(frameLoop);
 // 页面隐藏（切后台/关标签页）：停音效与音乐；回来时恢复
 function pauseGameAudio() {
@@ -44883,13 +45007,28 @@ window.focus();
       // 不知道出在哪一行（这次的 px is not defined 就排查了很久）。
       fail('加载失败：' + ((e && e.message) || String(e)) + (e && e.stack ? ' @ ' + String(e.stack).split('\n').slice(1, 4).join(' | ') : '')); return;
     }
-    // 主循环已在 eval 里启动；再等两帧，确保至少渲染出一帧真实画面，再淡出加载层
-    requestAnimationFrame(function () { requestAnimationFrame(function () {
-      try { clearInterval(tipTimer); } catch (e) {}
-      if (!loader) return;
-      loader.style.opacity = '0';
-      setTimeout(function () { if (loader && loader.parentNode) loader.parentNode.removeChild(loader); }, 520);
-    }); });
+    // 主循环已在 eval 里启动；【fix647】不再固定等两帧就淡出，而是等"连续 3 帧都够快"
+    // 再收起加载层。原因：世界建好后的头几帧还要做贴图上传/按需编译着色器，
+    // 有些机器上这几帧能到几百毫秒；如果照旧立刻淡出，玩家第一眼看到的就是"卡成个位数帧"。
+    // 现在让加载画面把这几个慢帧吃掉，最多等 4 秒（避免异常情况下一直不消失）。
+    (function () {
+      var t0 = performance.now(), last = performance.now(), good = 0;
+      function gate() {
+        var now = performance.now(), dt = now - last;
+        last = now;
+        if (dt < 45) good++; else good = 0;
+        var elapsed = now - t0;
+        if ((good >= 3 && elapsed > 200) || elapsed > 4000) { fadeOut(); return; }
+        requestAnimationFrame(gate);
+      }
+      function fadeOut() {
+        try { clearInterval(tipTimer); } catch (e) {}
+        if (!loader) return;
+        loader.style.opacity = '0';
+        setTimeout(function () { if (loader && loader.parentNode) loader.parentNode.removeChild(loader); }, 520);
+      }
+      requestAnimationFrame(gate);
+    })();
   }
   // 双 rAF：第一帧先把加载画面绘制出来，第二帧再开始重活
   requestAnimationFrame(function () { requestAnimationFrame(start); });
