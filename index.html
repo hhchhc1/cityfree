@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261206-fix651-jiangnan-house-cursors">
+<meta name="cf-build" content="20261206-fix652-car-blast-eject-height">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -16941,7 +16941,7 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
     const v = q.raceCar;
     q.raceCar = null;
     if (v.exploded) return;
-    if (state === 'drive' && currentCar === v) { state = 'walk'; currentCar = null; speed.v = 0; person.visible = true; person.position.set(v.x, personGroundY(v.x, v.z), v.z); stopCarMusic(); }
+    if (state === 'drive' && currentCar === v) { state = 'walk'; currentCar = null; speed.v = 0; person.visible = true; person.position.set(v.x, vehicleExitFootY(v), v.z); stopCarMusic(); }
     const ci = cars.indexOf(v); if (ci >= 0) cars.splice(ci, 1);
     if (v.group) { scene.remove(v.group); unregisterDynamicObject(v.group); }
   }
@@ -23050,7 +23050,7 @@ function explodeCar(v) {
   if (!v._countedHeat) { v._countedHeat = true; addWanted(0.5); addHeat(20); }   // 【2026-10-20·fix27】炸车原来加整 1 星（且绕过 2 星轻罪封顶）→ 4 辆炸车就 4 星，太离谱；改为半星，且 4 星以上仍走 addWanted 的"高星半颗"抗性。同一辆车只加一次星
   if (v.exploded) return; v.exploded = true;
   // 先把驾驶中的玩家甩出来
-  if (state === 'drive' && currentCar === v) { state = 'walk'; currentCar = null; person.visible = true; person.position.set(v.x, personGroundY(v.x, v.z), v.z); stopCarMusic(); }
+  if (state === 'drive' && currentCar === v) { state = 'walk'; currentCar = null; person.visible = true; person.position.set(v.x, vehicleExitFootY(v), v.z); stopCarMusic(); }
   // 【fix585】飞碟被打爆后同步收掉地面悬停光斑，别留一个空转的紫色光圈
   try { if (v._hoverSpot && v._hoverSpot.parent) v._hoverSpot.parent.remove(v._hoverSpot); v._hoverSpot = null; } catch (e) {}
   blackenGroup(v.group);   // 整车变黑
@@ -23356,7 +23356,7 @@ function despawnDamagedCar(v) {
   if (!v || v.exploded || v.removed) return;
   v.removed = true;
   const wasTraffic = traffic.indexOf(v) >= 0;
-  if (state === 'drive' && currentCar === v) { state = 'walk'; currentCar = null; person.visible = true; person.position.set(v.x, personGroundY(v.x, v.z), v.z); stopCarMusic(); }
+  if (state === 'drive' && currentCar === v) { state = 'walk'; currentCar = null; person.visible = true; person.position.set(v.x, vehicleExitFootY(v), v.z); stopCarMusic(); }
   const ci = cars.indexOf(v); if (ci >= 0) cars.splice(ci, 1);
   const ti = traffic.indexOf(v); if (ti >= 0) traffic.splice(ti, 1);
   const pi = policeCars.indexOf(v); if (pi >= 0) policeCars.splice(pi, 1);
@@ -27618,6 +27618,16 @@ function entityFootY(o) {
   if (o.group && o.group && o.group.position) return o.group.position.y;
   if (typeof o.y === 'number') return o.y;
   return 0;
+}
+// 【fix652】车辆消失/爆炸后把玩家放回原地的统一脚下高度。
+// 不能只用 personGroundY：州署台基上车在 5.10~5.17m，而旧的行人高度只有 2.6m，
+// 直接 setY(personGroundY) 会把人塞进地砖里。取"地面高度"与"车实际脚底高度"较大者，
+// 这样在原坡道、楼顶停机坪、抬升地坪上都站在车刚刚所在的那一层。
+function vehicleExitFootY(v) {
+  if (!v) return 0;
+  const gy = (typeof personGroundY === 'function') ? personGroundY(v.x, v.z) : terrainHeight(v.x, v.z);
+  const cy = entityFootY(v) + (v.rideH || 0.55);
+  return (cy > gy) ? cy : gy;
 }
 // 够不着的判定阈值：高度差超过它就是"一个在楼顶、一个在地面"，近战够不着、只能对射
 // 用 var：本项目硬性约定，顶层 const 被"更早定义、运行时才调用"的函数引用会踩 TDZ 白屏
@@ -38327,7 +38337,12 @@ m4a.position.set(AX, BASE + 0.18, -141);
       let h = _lh0(x, z);
       if ((x > 1876 && x < 2174 && z < -80 && z > -844) || (x > 1782 && x < 1886 && z > -288 && z < -156) || (x > 2164 && x < 2268 && z > -288 && z < -156)) {
         let bb = _YB;
-        if (z > -136) { bb = _YB * (-124 - z) / 12; if (bb < 0) bb = 0; }
+        // 【fix652】行人与车辆必须用同一块台基/踏道高度面。此前这里只给 2.6m，
+        // 而 fix650 的车用面是 5.10m，爆炸把人按 personGroundY 抛到 2.6m 时直接陷进
+        // 青石地面，相机穿模看起来像"人跑到别的地方"。现在直接复用车辆高度面。
+        const _yv = yamenVehicleGroundY(x, z);
+        if (_yv > bb) bb = _yv;
+        if (z > -136 && !(x > 1880 && x < 2170)) { bb = _YB * (-124 - z) / 12; if (bb < 0) bb = 0; }
         if (bb > h) h = bb;
       }
       let py = 0;
@@ -39738,7 +39753,7 @@ function tick() {
   }
   setInterval(tick, 400);
   // 【fix277】把作用域里的 person / FLIGHT 暴露出去，外层定时器才能取到
-  window.__folkPos = function () { try { return { x: person.position.x, z: person.position.z }; } catch (e) { return null; } };
+  window.__folkPos = function () { try { return { x: person.position.x, y: person.position.y, z: person.position.z }; } catch (e) { return null; } };
   window.__folkFlying = function () { try { return !!(FLIGHT || (typeof RET !== 'undefined' && RET)); } catch (e) { return false; } };
 // 【fix270】用户要求：**一种建筑只保留一根光柱**（同类型多根太乱，也浪费绘制）。
 // 场景建完后统一去重：每种名字只留一根；古塔优先留木塔西侧那根（玩家常走的方向）。
