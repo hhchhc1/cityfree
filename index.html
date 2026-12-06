@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261206-fix650-yamen-car-stairs">
+<meta name="cf-build" content="20261206-fix651-jiangnan-house-cursors">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -18519,18 +18519,18 @@ function achCount(id, n) {
     if (ACHY.count.kills >= 100)  achUnlock('punish');
     if (ACHY.count.kills >= 1000) achUnlock('dragon');
   } else if (id === 'folk') {
-    if (ACHY.count.folk >= 20) achUnlock('folk');
+    if (ACHY.count.folk >= 21) achUnlock('folk');
   } else if (id === 'grapples') {
     if (ACHY.count.grapples >= 1000) achUnlock('grapple1000');
   }
 }
-// 古建筑之旅：记录玩家查看过的光柱词条（按名字去重），看满 20 根即达成
+// 古建筑之旅：记录玩家查看过的光柱词条（按名字去重），看满 21 根即达成
 function achFolkSeen(name) {
   if (!name) return;
   ACHY.folkSeen[name] = 1;
   var seen = 0; for (var k in ACHY.folkSeen) if (ACHY.folkSeen[k]) seen++;
   ACHY.count.folk = seen;
-  if (seen >= 20) achUnlock('folk');
+  if (seen >= 21) achUnlock('folk');
   try { saveGame(); } catch (e) {}
 }
 // 检查"全解锁/全满"类条件（在买武器/买服饰/加点后调用）
@@ -30331,6 +30331,7 @@ function drawFullMap() {
     ['桥亭', 1863, 157, 9, 9],
     ['徽派民居', 1796, 37, 14, 14],
     ['四合院', 1840, 37, 14, 14],
+    ['水乡民居', 1946, 190, 14, 11],
     ['石板房', 1880, 37, 14, 14],
     ['吊脚楼', 1910, 38, 14, 14],
     ['福建土楼', 1945, 35, 16, 16],
@@ -39795,9 +39796,9 @@ setInterval(function () {
     }
     if (keep.length !== M2.length) window.__folkMarkers = keep;
     // 【fix285】数量不对就整片重置（重建比修补确定）
-    // 【fix505】期望值 = INFO 词条数 21 - 1 个无坐标词条（FOLK_FIX 索引 13 为 null）= 20 根光柱。
-    // 注意：这里不能写 INFO.length（=21），否则 keep.length 恒为 20 会永远不相等，变成每帧反复硬重置。
-    if (window.__folkHardReset && window.__folkResetCount && keep.length !== 20) {
+    // 【fix651】江南水乡民居补齐坐标后，21 个词条全部有光柱（FOLK_FIX 不再有 null）。
+    // 注意：这里必须与 INFO.length 一致；写成 20 会让 21 根光柱永远不相等，变成每帧反复硬重置。
+    if (window.__folkHardReset && window.__folkResetCount && keep.length !== 21) {
       window.__folkHardReset();
       return;
     }
@@ -39874,11 +39875,12 @@ setInterval(function () {
   // 【fix285】光柱硬重置：不再"逐个删重复"，改成**整片清空 + 按固定坐标重建**。
   // 之前反复清理不掉，是因为光柱在多个代码路径里被建出来，而清理逻辑依赖运行时那个
   // 会变化的 __folkMarkers 数组。现在只认下面这张固定表（顺序与 INFO 一致，index → 坐标），
-  // 其他任何"长得像光柱"的网格全部删除，然后按表重建 20 根（21 项中 1 项为 null 不建），一一对应。
+  // 其他任何"长得像光柱"的网格全部删除，然后按表重建 21 根，一一对应。
+  // 【fix651】楼阁光柱移到园林三层楼阁 (1930,126) 门前；江南水乡民居补 (1930,190)。
   const FOLK_FIX = [
     [1790, -441], [1830, -658], [1671, -645], [1678, -355], [1880, -7],
-    [1861, 14], [1708, -439], [1863, 157], [1843, 131], [1781, 232],
-    [1946, 237], [1796, 37], [1840, 37], null, [1945, 35],
+    [1861, 14], [1930, 113], [1863, 157], [1843, 131], [1781, 232],
+    [1946, 237], [1796, 37], [1840, 37], [1930, 190], [1945, 35],
     [1880, 37], [1892, 67], [1910, 38], [1848, 71], [1800, 67],
     [2025, -120]   // 【fix505】荷芷署门前（南墙 ZS=-140 外侧甬道），对应 INFO 最后一项
   ];
@@ -39886,6 +39888,10 @@ setInterval(function () {
     try {
       const s = window.__folkScene;
       if (!s) return 0;
+      // 【fix651】FOLK_FIX 是唯一坐标源：旧代码在建筑创建阶段往 __folkPending 里塞了
+      // 楼阁/古塔的旧坐标，第一次 __folkAddSpot 会先把它们建出来，随后 FOLK_FIX 的
+      // 同名条目被去重丢掉，才出现"改了表却不生效、园林楼阁始终没光柱"。
+      window.__folkPending = [];
       const junk = [];
       s.traverse(function (o) {
         if (!o.isMesh || !o.geometry || !o.material) return;
@@ -40456,6 +40462,63 @@ try { if (window.__folkAddSpot) window.__folkAddSpot('陕北窑洞', 1848, 80, 1
         furnish(cx, cz + 0.5);
       })(1892, 76);
 try { if (window.__folkAddSpot) window.__folkAddSpot('广东镬耳屋', 1892, 76, 14202111); } catch (eS) {}
+
+      // ---------- 9) 江南水乡民居（临河前店后宅 + 木平台 + 河埠头） ----------
+      // 【fix651】2026-12-06 用户："建筑图鉴里好像没有江南水乡民居"。
+      // 根因：图鉴有词条、FOLK_FIX 索引 13 却是 null，场景里也从未建过这栋房子，
+      // 所以永远走不进去、永远无法收集。这里补上实体与光柱。
+      (function jiangnan(cx, cz) {
+        const w = 14, d = 11, h1 = 3.4, h2 = 3.0, dw = 2.6;
+        const fx = cx - w / 2;                       // 前门朝西，正对园林池塘
+        plinth(cx, cz, w, d, 0.55, 0x8f8b82);
+        // 一层：西面留铺面门洞，其余三面实体墙
+        const seg = (d - dw) / 2;
+        solid(0.6, h1, seg, WHITE, fx, 0.55 + h1 / 2, cz - (dw / 2 + seg / 2));
+        solid(0.6, h1, seg, WHITE, fx, 0.55 + h1 / 2, cz + (dw / 2 + seg / 2));
+        bx(0.8, h1 - 2.5, dw, WHITE, fx, 0.55 + 2.5 + (h1 - 2.5) / 2, cz);
+        solid(0.6, h1, d, WHITE, cx + w / 2, 0.55 + h1 / 2, cz);
+        solid(w, h1, 0.6, WHITE, cx, 0.55 + h1 / 2, cz - d / 2);
+        solid(w, h1, 0.6, WHITE, cx, 0.55 + h1 / 2, cz + d / 2);
+        // 二层 + 腰檐
+        solid(w, h2, d, WHITE, cx, 0.55 + h1 + h2 / 2, cz);
+        bx(w + 0.5, 0.5, d + 0.5, 0x6b4326, cx, 0.55 + h1, cz);
+        bx(w + 1.2, 0.22, d + 1.2, EAVE, cx, 0.55 + h1 + 0.35, cz);
+        // 前店：敞开的铺面、木柜台、店招
+        bx(0.55, 0.16, dw + 0.8, 0x6b4326, fx - 0.45, 1.55, cz);
+        for (const s of [-1, 1]) bx(0.5, 0.9, 0.28, 0x4a2f1c, fx - 0.45, 2.0, cz + s * (dw / 2 + 0.1));
+        bx(0.16, 0.5, dw + 1.6, 0xd8cfae, fx - 0.36, 3.25, cz);
+        bx(0.12, 0.34, dw + 1.2, 0x2b2620, fx - 0.45, 3.25, cz);
+        // 朝河的木格窗（西面是山墙，另外两面也开窗）
+        const winX = (x, y, z, ww, hh) => {
+          bx(0.2, hh + 0.4, ww + 0.5, 0x6b4326, x, y, z);
+          bx(0.22, hh, ww, 0x231e19, x - 0.05, y, z);
+          for (let k = -1; k <= 1; k++) bx(0.24, hh, 0.1, 0xc39a63, x - 0.1, y, z + k * ww / 3.2);
+          for (let k = -1; k <= 1; k += 2) bx(0.24, 0.1, ww, 0xc39a63, x - 0.1, y + k * hh / 3.2, z);
+        };
+        const wy = 0.55 + h1 + h2 * 0.55;
+        winX(fx - 0.12, wy, cz - 3.0, 2.4, 1.8);
+        winX(fx - 0.12, wy, cz + 3.0, 2.4, 1.8);
+        for (const s of [-1, 1]) {
+          win(cx + s * 3.8, wy, cz - d / 2 - 0.1, 2.2, 1.7, -1);
+          win(cx + s * 3.8, wy, cz + d / 2 + 0.1, 2.2, 1.7, 1);
+        }
+        // 黛瓦硬山顶 + 室内暖光
+        gableRoof(cx, cz, w, d, 0.55 + h1 + h2 + 0.05, 2.2, WHITE);
+        litRoom(cx, cz, w - 1.2, d - 1.2, h1 - 0.6, 0.58);
+        // 临河木平台、支柱与河埠头石阶（前门延伸到水边）
+        bx(21, 0.36, d + 2.4, 0x6b4a2c, fx - 9.6, 0.46, cz);
+        for (const sx of [fx - 18, fx - 11, fx - 4]) for (const sz of [cz - (d / 2 + 0.6), cz + (d / 2 + 0.6)]) {
+          put(new THREE.CylinderGeometry(0.28, 0.3, 1.4, 8), 0x4a2f1c, sx, 0.05, sz);
+        }
+        for (let i = 0; i < 5; i++) bx(1.1, 0.2, 3.4, 0x9a958c, fx - 19.5 - i * 1.0, 0.34 - i * 0.09, cz);
+        // 后院小天井：矮墙、水缸、竹椅
+        bx(3.0, 0.5, 0.4, 0x8f8b82, cx + w / 2 + 2.2, 0.25, cz - 3.2);
+        putM(new THREE.CylinderGeometry(0.9, 0.8, 1.0, 12), detMat(0x777c80), cx + w / 2 + 2.4, 0.9, cz + 2.8);
+        bx(1.6, 0.18, 1.6, 0x5a3a22, cx + w / 2 + 4.4, 0.45, cz + 0.5);
+        for (const s of [-1, 1]) put(new THREE.SphereGeometry(0.34, 8, 6), 0xff8a4a, fx - 0.8, 3.9, cz + s * (dw / 2 + 0.3), 0, 0, 0, true);
+        coll(cx, cz, w, d, 0.55 + h1 + h2 + 2.2);
+      })(1946, 190);
+try { if (window.__folkAddSpot) window.__folkAddSpot('江南水乡民居', 1930, 190, 0x8fe3ff); } catch (eS) {}
 
       // ---------- 石板街 + 街沿 + 石凳 + 竹丛 + 村口牌坊 ----------
       pbox(200, 0.09, 7.0, 'stone', 1868, 0.05, 62, 2.5);
