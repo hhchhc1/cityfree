@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261206-fix657-tour-bus-more-stops">
+<meta name="cf-build" content="20261209-fix658-yamen-floating-floor">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -31885,9 +31885,11 @@ function _updateMilTankMain(dt) {
   // 车体转向（限速，别原地打转）；顶墙期间临时偏 50° 绕开
   milTank._detourT = Math.max(0, (milTank._detourT || 0) - dt);
   const _des = Math.atan2(tdx, tdz) + (milTank._detourT > 0 ? (milTank._detour || 1) * 0.9 : 0);
-  let da = _des - milTank.angle;
-  while (da > Math.PI) da -= Math.PI * 2;
-  while (da < -Math.PI) da += Math.PI * 2;
+  // 【fix646】用 normAngle 归一化：它内置 isFinite 保护。原来裸 while(da>π) 在
+  // angle 变成 Infinity/NaN 时永远减不到 [-π,π]，主线程死循环 → 抖音看门狗弹"卡住了"。
+  // 入侵战车载/载具混战时 angle 由多源计算，是最容易踩到非有限值的路径。
+  if (!isFinite(milTank.angle)) milTank.angle = 0;
+  const da = normAngle(_des - milTank.angle);
   const turn = 1.1 * dt;
   milTank.angle += Math.max(-turn, Math.min(turn, da));
   // 行进：撤离时一直开；追击时离得远就压上去，55m 内停车开炮
@@ -32006,9 +32008,9 @@ function updateAlienVehicles(dt) {
     else { const f = (INV_FLAGS && INV_FLAGS.cityPos) ? INV_FLAGS.cityPos : { x: 0, z: -311 }; tx = f.x; tz = f.z + 2; }
     const dx = tx - c.x, dz = tz - c.z, d = Math.hypot(dx, dz) || 1;
     const des = Math.atan2(dx, dz);
-    let da = des - c.angle;
-    while (da > Math.PI) da -= Math.PI * 2;
-    while (da < -Math.PI) da += Math.PI * 2;
+    // 【fix646】同 milTank：裸 while 遇到非有限 angle 会死循环，统一走 normAngle。
+    if (!isFinite(c.angle)) c.angle = 0;
+    const da = normAngle(des - c.angle);
     const turn = (c.isHelicopter ? 1.8 : 1.0) * dt;
     c.angle += Math.max(-turn, Math.min(turn, da));
     // 机体位置 / 朝向
@@ -43180,17 +43182,14 @@ try {
           curb.position.set(2025 + s * 7.1, 5.210, -292);   // fix478 路缘石保留 10 厘米   // fix477 路缘石保留 10 厘米高
           scene.add(curb);
         }
-        // 门前广场的青石引道（原来这块是条石和台基同高，互相打架，看上去就是一片土黄）
-        const tx3 = stoneTex(112, '#4a525a');
-        tx3.repeat.set(16 / 3.60, 28 / 3.60);     // 【fix491】门前引道同规格
-        const mat3 = new THREE.MeshLambertMaterial({ map: tx3 });
-        const inRoad = new THREE.Mesh(new THREE.BoxGeometry(16, 0.05, 28), mat3);
-        inRoad.position.set(2025, 0.560, -110);
-        // fix478 同上（门前引道）
-        scene.add(inRoad);
+        // 【fix658·2026-12-09·用户："州署外边上面有一层浮空的地板，去掉"】
+        // 根因：fix655 把门外 (z>-124) 地面从 2.6m 改回 0 以后，这条 16×28 米门前引道还留在
+        //       y=0.560（底面离地 0.535m），整块压在已贴地的门前广场 pmp(y=0.17) 上方。
+        //       运行时清理本会把它隐藏，但部分设备/时序下没跑掉，就成了玩家看到的深蓝方格浮空板。
+        // 修复：直接移除这条多余引道，门前铺装由 pmp（272×30、贴地 y=0.17）单独承担。
         // 【fix473】用户："我只让你铺青石在中间的小路上，你怎么全都铺上了"
         // 原来这里往整个院子（308×712 米）铺了一整片青砖，把台基的土黄地面全盖住了。
-        // 现在整片撤掉，青石只留在：中间 14 米甬道 + 正中 3.4 米御路 + 门前 16 米引道。
+        // 现在整片撤掉，青石只留在：中间 14 米甬道 + 正中 3.4 米御路；门前广场用 pmp 贴地条石。
         // const tx4 = stoneTex(104, '#3f4750');
         // tx4.repeat.set(308 / 1.92, 712 / 1.92);
         // const mat4 = new THREE.MeshLambertMaterial({ map: tx4 });
