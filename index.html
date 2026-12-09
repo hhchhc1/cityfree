@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261209-fix659-remove-court-slab">
+<meta name="cf-build" content="20261209-fix660-tour-bus-jump-button">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -33997,7 +33997,15 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     hudDisplay(atkEl, 'atkDisplay', state === 'walk' || isHeli || isTank ? 'block' : 'none');
     hudText(atkEl, 'atkText', isHeli ? '机枪' : isTank ? '开炮' : '攻击');
     hudDisplay(weaponBtnEl, 'weaponDisplay', state === 'walk' ? 'block' : 'none');
-    hudDisplay(jumpEl, 'jumpDisplay', state === 'walk' ? 'block' : 'none');
+    // 【fix660·2026-12-09·用户："手机上操作时给观光车加上跳跃的按钮"】
+    // 根因：fix539/656 已在「跳」按钮的 touchstart 里写 _carJumpReq，但 HUD 每 6 帧把按钮
+    //       按 state==='walk' 隐藏，手机驾驶观光车/摩托/自行车时根本点不到。
+    // 修复：驾驶可跳载具（观光车 / 摩托需开启 motoJump / 自行车）时也显示「跳」。
+    const _jck = (state === 'drive' && currentCar) ? currentCar.carKey : '';
+    const _twoWheelJumpBtn = (_jck === 'bike' || _jck === 'bicycle' || _jck === 'motorcycle') &&
+                             (_jck !== 'motorcycle' || !!PROGRESS.motoJump);
+    const _tourJumpBtn = !!(state === 'drive' && currentCar && currentCar.isTourBus);
+    hudDisplay(jumpEl, 'jumpDisplay', (state === 'walk' || _twoWheelJumpBtn || _tourJumpBtn) ? 'block' : 'none');
     hudDisplay(grappleEl, 'grappleDisplay', state === 'walk' ? 'block' : 'none');
     hudDisplay(kickEl, 'kickDisplay', state === 'walk' && !grapple && nearestKickable() ? 'block' : 'none');
     hudDisplay(sprintEl, 'sprintDisplay', state === 'walk' ? 'block' : 'none');
@@ -42656,7 +42664,7 @@ var LAYOUT_MODE_LABELS = { normal: '正常(步行)', weapon: '拿武器', drive:
 var MODE_BUTTONS = {
   normal: ['atk', 'btn', 'jump', 'weaponBtn', 'grappleBtn', 'sprintBtn', 'kickBtn', 'minimap'],
   weapon: ['atk', 'btn', 'jump', 'weaponBtn', 'grappleBtn', 'sprintBtn', 'kickBtn', 'scopeBtn', 'salvoBtn', 'minimap'],
-  drive:  ['gasBtn', 'reverseBtn', 'steerPad', 'btn', 'minimap'],
+  drive:  ['gasBtn', 'reverseBtn', 'steerPad', 'btn', 'jump', 'minimap'],   // 【fix660】驾驶模式也能摆「跳」键（观光车/两轮车）
   heli:   ['heliUpBtn', 'heliDownBtn', 'atk', 'btn', 'minimap'],
   tank:   ['atk', 'btn', 'minimap']
 };
