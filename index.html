@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261209-fix658-yamen-floating-floor">
+<meta name="cf-build" content="20261209-fix659-remove-court-slab">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -38553,20 +38553,13 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
         det(new THREE.CylinderGeometry(0.24, 0.28, 1.0, 8), 0xc8c2b4, px2, BASE + 0.5, ZP - 0.55);
         det(new THREE.SphereGeometry(0.27, 8, 6), 0xbdb6a6, px2, BASE + 1.08, ZP - 0.55);
       }
-      // 台面上的牌坊前石铺
-      const pp2 = new THREE.Mesh(new THREE.BoxGeometry(X1 - X0 - 6, 0.16, 66), M_TIAO);
-      pp2.position.set(AX, BASE + 0.10, -176);
-      g.add(pp2);
+      // 【fix659·2026-12-09·用户："还在啊"（州署门外深蓝方格浮空地板）】
+      // 根因：fix658 移除了门前引道 inRoad，但台基上仍留有三块横跨中轴的大板——
+      //       pp2(272×66, y=2.70)、pg(272×684, y=2.65)、m4a(272×10, y=2.78)。
+      //       它们靠 fix647 的延迟分帧清理隐藏，清理没跑掉的设备上就会在台阶顶后方
+      //       露出一条深蓝方格、看似悬空的板。修复：直接从创建处删除这三块，
+      //       院内地面由台基砖面 + 主甬道/御路/横向甬道/内宅方砖承担。
 
-    // 中院青砖地（最底层，整片一张）
-    const pg = new THREE.Mesh(new THREE.PlaneGeometry(X1 - X0 - 6, 684), M_QING);
-    pg.rotation.x = -Math.PI / 2;
-    pg.position.set(AX, BASE + 0.05, -488);
-    g.add(pg);
-    // 前广场 + 主甬道：条石（同高、绝不重叠，接缝对齐）
-const m4a = new THREE.Mesh(new THREE.BoxGeometry(X1 - X0 - 10, 0.16, 10), M_TIAO);
-m4a.position.set(AX, BASE + 0.18, -141);
-    g.add(m4a);
     const m4b = new THREE.Mesh(new THREE.BoxGeometry(14, 0.16, 560), M_TIAO);
     m4b.position.set(AX, BASE + 0.18, -426);
     g.add(m4b);
