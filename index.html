@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261209-fix661-plaza-flat-floor">
+<meta name="cf-build" content="20261210-fix662-yamen-path-clamp">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -34479,6 +34479,10 @@ function batchStaticScene() {
     for (let node = object; node; node = node.parent) if (dynamicSet.has(node)) return true;
     return false;
   };
+  // 【fix662·调试开关】URL 带 ?nobatch=1 时跳过静态合批，便于用射线/包围盒定位某一块具体的
+  // det() 小件（合批后同材质全城并成一个网格，bbox 是并集，根本看不出是哪一块）。
+  // 正常游玩不受影响：不带参数时 window.__CF_NOBATCH 为 undefined。
+  if (window.__CF_NOBATCH) return;
   const isVisible = object => {
     for (let node = object; node; node = node.parent) if (!node.visible) return false;
     return true;
@@ -38230,7 +38234,13 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
     // 【fix428】衙署中轴青砖路：从大门一直铺到大堂前，青灰砖逐块微差色。
     // 只铺在空地/甬道上，止于大堂前檐（-435），不进入任何建筑内部。
     (function yamenPath() {
-      const S = 1.25, W = 7.5, X0 = 2021.5, Z0 = -104, Z1 = -435, Y = 2.76;
+      // 【fix662·2026-12-09·用户："州署外边这个上面有一层浮空的这个地板，把这个浮空的地板去掉"】
+      // 根因：这条路是 fix428 铺的中轴青砖路，Y 固定写 2.76（= 台基顶 2.6 + 铺装），
+      //       但起点 Z0 写成了 -104 —— 台基南沿在 z=-136，于是 z=-104~-136 这 32 米
+      //       整条砖路悬在门前广场上方 2.7 米（广场地面只有 0.08）。
+      //       合批之后它和别的青砖并成一个网格，所以前几轮按包围盒找"悬空大板"都没抓到它。
+      // 修复：起点收到台基南沿 Z0=-136，砖路只铺在台面上，门外广场交给 pmp 条石铺装。
+      const S = 1.25, W = 7.5, X0 = 2021.5, Z0 = -136, Z1 = -435, Y = 2.76;
       const cols = Math.round(W / S), rows = Math.round((Z0 - Z1) / S);
       const geo = new THREE.BoxGeometry(S * 0.94, 0.05, S * 0.94);
       const mat = new THREE.MeshLambertMaterial({ color: 0x808b98 });
