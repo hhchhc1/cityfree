@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261210-fix663-tour-stops-jump">
+<meta name="cf-build" content="20261212-fix664-nc-lamp-flicker">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -38973,7 +38973,9 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
     for (const rx of AVX) for (let z = DZ0 + 24; z < DZ1 - 12; z += 48) for (const s of [-1, 1]) {
       const px = rx + s * (AVW / 2 + 1.6);
       det(new THREE.CylinderGeometry(0.14, 0.2, 8.4, 6), 0x4a4f55, px, 4.2, z);
-      det(BX(0.6, 0.28, 2.2), 0x4a4f55, px - s * 1.1, 8.5, z);
+      // 【fix664】灯臂原来是 0.6(x)×2.2(z)：沿马路方向横着长，既没接到灯杆上、也没托住灯头。
+      // 换成 2.2(x)×0.6(z)，从灯杆 (px) 一直伸到灯头 (px-2.6~-1.0)，灯头正好挂在臂端。
+      det(BX(2.2, 0.28, 0.6), 0x4a4f55, px - s * 1.1, 8.5, z);
       det(BX(1.6, 0.12, 0.9), 0xfff0bb, px - s * 1.8, 8.36, z, 0, 0, 0, true);
       NEW_CITY_LAMPS.push({ x: px - s * 1.8, y: 8.36, z: z });   // 【fix493】登记灯位
     }
@@ -38981,7 +38983,8 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
     for (const rz of STZ) for (let x = DX0 + 34; x < DX1 - 22; x += 56) for (const s of [-1, 1]) {
       const pz = rz + s * (STW / 2 + 1.7);
       det(new THREE.CylinderGeometry(0.14, 0.2, 8.0, 6), 0x4a4f55, x, 4.0, pz);
-      det(BX(2.2, 0.28, 0.6), 0x4a4f55, x, 8.1, pz - s * 1.1);
+      // 【fix664】同上：横街的灯臂要沿 z 伸出去（0.6(x)×2.2(z)），才能把灯杆和灯头连起来。
+      det(BX(0.6, 0.28, 2.2), 0x4a4f55, x, 8.1, pz - s * 1.1);
       det(BX(1.2, 0.12, 1.6), 0xfff0bb, x, 8.0, pz - s * 1.8, 0, 0, 0, true);
       NEW_CITY_LAMPS.push({ x: x, y: 8.0, z: pz - s * 1.8 });   // 【fix493】登记灯位
     }
@@ -40077,7 +40080,10 @@ if (location.search.indexOf('dbg') >= 0) {
       vy = 0; onGround = true; falling = false;
       return [x, person.position.y, z];
     },
-    pos: function () { return [person.position.x, person.position.y, person.position.z]; }
+    pos: function () { return [person.position.x, person.position.y, person.position.z]; },
+    // 【fix664】调试：直接拨昼夜（0=午夜 0.25=日出 0.5=正午 0.75=日落），
+    // 用来在无头浏览器里复查夜间灯光/光晕。worldTime 是顶层 let，外部读不到。
+    time: function (v) { if (typeof v === 'number') worldTime = ((v % 1) + 1) % 1; return worldTime; }
   };
 }
 function tick() {
@@ -42009,8 +42015,24 @@ function ncSpawnResidents(count) {
   //   光斑半径 7（主城 10）、光晕 6×6（主城 9×9），透明度由 updateStreetLights 单独压到 0.020/0.16。
   const ncPoolMat = lampPoolMat ? lampPoolMat.clone() : null;
   const ncHaloMat = lampHaloMat ? lampHaloMat.clone() : null;
-  if (ncPoolMat) ncPoolMat.opacity = 0;
-  if (ncHaloMat) ncHaloMat.opacity = 0;
+  if (ncPoolMat) {
+    ncPoolMat.opacity = 0;
+    // 【fix664·2026-12-12·用户："新城市的路灯还是不稳定，动一下视角就开始闪"】
+    // 光斑只比铺装高 1.5cm（0.19 vs 0.175），远处深度精度不够会和人行道面互相抢像素，
+    // 转视角时整块光斑忽明忽暗。用 polygonOffset 在深度上再压前一点，不再靠抬高。
+    ncPoolMat.polygonOffset = true;
+    ncPoolMat.polygonOffsetFactor = -6;
+    ncPoolMat.polygonOffsetUnits = -12;
+  }
+  if (ncHaloMat) {
+    ncHaloMat.opacity = 0;
+    // 【fix664】灯晕 Sprite 是"永远面向相机"的平面，中心正好插在 2m 长的灯头盒子里，
+    // 平面被盒子切掉一块，转视角时切口跟着变 → 用户看到的"路灯一动视角就闪"。
+    // 主城灯泡只是半径 0.15 的小球，切掉的面积可以忽略，所以主城不闪、新城闪。
+    // 这里关掉深度测试：光晕是叠加混合、透明度只有 0.16，画在灯头上不会有违和感，
+    // 但再也不会被自己的灯头剪掉。
+    ncHaloMat.depthTest = false;
+  }
   window.__ncLampMats = { pool: ncPoolMat, halo: ncHaloMat };
   const poolGeo = new THREE.CircleGeometry(7, 22);
   for (const p of NEW_CITY_LAMPS) {
