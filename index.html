@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261214-fix667-bianzhong-quest">
+<meta name="cf-build" content="20261214-fix668-guard-bullet-dmg">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -27876,7 +27876,7 @@ function npcShotCopCheck(r, tx, tz, ignoreVeh) {
     if (_ally(r) && _ally(best)) return false;
   }
   // 真的有警察挡在枪线上
-  residentHitCop(best, 8, r);
+  residentHitCop(best, 8 * bguardMul(r), r);   // 【fix668】军方守卫子弹 ×1.8
   if (r.hate !== 'cop') r.hate = 'cop';
   return true;
 }
@@ -27888,7 +27888,7 @@ function fireNpcShot(r, dx, dz) {
   // 完全没有伤害计算，所以帮派之间只会互相"表演"开枪、永远打不死对方
   //（用户实测："帮派争夺的时候，怎么他们互相打不死对方"）。
   // 做法：沿开火方向找最近的**敌对阵营** NPC（射程 18m 与开火条件一致、垂直偏差 < 0.8m 视为命中）。
-  const dmg = 6 + Math.random() * 6;
+  const dmg = (6 + Math.random() * 6) * bguardMul(r);   // 【fix668】军方守卫子弹 ×1.8（faction 对战/外敌）
   let best = null, bestT = 18;
   const _cells = []; _gridAround(r.x, r.z, 18, _cells);
   for (const ci of _cells) for (const o of _gridNpc[ci]) {
@@ -28108,7 +28108,7 @@ function firstFriendlyFireTarget(shooter, tx, tz, maxDist) {
 }
 // 误伤结算：掉血 + 记恨开枪者（hate 存的是**对象**，updateResident 里有对应的追杀分支）
 function npcFriendlyFire(shooter, victim) {
-  const dmg = 7 + Math.random() * 5;
+  const dmg = (7 + Math.random() * 5) * bguardMul(shooter);   // 【fix668】军方守卫子弹 ×1.8
   victim.hp -= dmg;
   victim.hate = shooter;
   victim.armed = true;
@@ -28155,6 +28155,10 @@ function npcMoveDirCached(r, tx, tz, dt, ignoreVeh) {
   r._mvCache = v;
   return v;
 }
+// 【fix668·2026-12-14·用户："提高军方守卫子弹对所有人的伤害，变为现在的1.8倍"】
+// 军方守卫（isBaseGuard）打出的子弹，对玩家/警察/路人/外敌一律 ×1.8；其他 NPC 保持 1 倍。
+// 统一在一个入口乘，避免漏掉误伤警察、友军误伤、faction 对战等分支。
+function bguardMul(r) { return (r && r.isBaseGuard) ? 1.8 : 1; }
 function chaseAndAttack(r, dt, tx, tz, onHit, ignoreVeh, ty) {
   const dx = tx - r.x, dz = tz - r.z, d = Math.hypot(dx, dz);
   // 【fix523】警报中的基地守卫：连发步枪 + 90m 追击半径。普通 NPC 完全不受影响。
@@ -28240,7 +28244,7 @@ function chaseAndAttack(r, dt, tx, tz, onHit, ignoreVeh, ty) {
           // 挨打的人会记恨开枪者 → 两伙人当场打起来。
           const ff = (Math.random() < 0.55) ? firstFriendlyFireTarget(r, tx, tz) : null;
           if (ff) npcFriendlyFire(r, ff);
-          else onHit(8);
+          else onHit(8 * bguardMul(r));   // 【fix668】军方守卫子弹 ×1.8
         }
       }
       r.ammo--;
