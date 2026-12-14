@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261214-fix668-guard-bullet-dmg">
+<meta name="cf-build" content="20261214-fix669-bianzhong-tutorial">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -587,6 +587,20 @@
   .qt-bar { height: 6px; background: rgba(255,255,255,0.14); border-radius: 3px; margin-top: 6px; overflow: hidden; }
   .qt-fill { height: 100%; background: linear-gradient(90deg, #2ee06a, #7dffa8); border-radius: 3px; transition: width .25s ease; }
   .qt-sub { font-size: 11px; color: #9fc4b0; margin-top: 4px; }
+  /* 【fix669】编钟乐谱任务：10 个简谱音符格子，教学阶段逐个高亮，独立阶段显示全部 */
+  .bz-notes { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+  .bz-note {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; border-radius: 6px; font-size: 14px; font-weight: bold;
+    background: rgba(255,255,255,0.07); color: rgba(220,235,225,0.32);
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+  .bz-note.done { background: rgba(46,224,106,0.22); color: #7dffa8; border-color: rgba(125,255,168,0.6); }
+  .bz-note.cur {
+    background: rgba(255,209,102,0.28); color: #ffe08a; border-color: #ffd166;
+    box-shadow: 0 0 8px rgba(255,209,102,0.8); animation: bzGlow 1s infinite;
+  }
+  @keyframes bzGlow { 0%,100% { transform: scale(1); opacity: 1 } 50% { transform: scale(1.16); opacity: .78 } }
   /* 放弃按钮：父级 #questTracker 是 pointer-events:none，所以这里必须显式 auto 才点得到 */
   .qt-abort {
     pointer-events: auto; -webkit-user-select: none; user-select: none; touch-action: manipulation;
@@ -16030,9 +16044,19 @@ function acceptQuest(id) {
     } catch (e) { console.error('[invFP]', e); }
     try { openInvDeploy(); } catch (e) { console.error('[invDeploy]', e); }
   }
-  // 【fix667】编钟任务：接取时提示第一人称更精准 + 设置路径（不强制切换）
+  // 【fix669】编钟任务：接取后弹窗问「是否进入第一人称」+ 重置教学模式。
+  // 教学阶段金色音符逐个引导，敲错不罚；之后独立打出整串。
   if (id === 'bianzhongSong') {
-    setHint('提示：第一人称下准星 100% 精准（指哪打哪）。想切换：左上角地图 → 设置 → 人称切换按钮');
+    q.mode = 'tutorial'; q.noteIdx = 0; q.progressValue = 0;
+    renderQuestTracker();
+    setTimeout(function () {
+      showQuestResult(true, '编钟乐谱 · 先学后练',
+        q.name + '\n\n已接受任务。第一步是「教学」：任务条里的金色音符就是下一个要敲的音，' +
+        '敲对它才会亮下一个，敲错不扣分。\n\n' +
+        '🎯 准星 100% 精准的打法在第一人称下最容易：镜头放到人物眼睛前，准星指哪打哪。\n' +
+        '要现在进入第一人称吗？（之后也能在 左上角地图 → 设置 → 人称切换 里改）',
+        { firstPerson: true });
+    }, 350);
   }
 }
 function completeQuest(id) {
@@ -16186,6 +16210,10 @@ function renderQuestTracker() {
         bar = '<div class="qt-bar"><div class="qt-fill" style="width:' + pct.toFixed(1) + '%"></div></div>';
       }
       if (q.phaseText) sub = '<div class="qt-sub">' + q.phaseText() + '</div>';
+    }
+    // 【fix669】编钟乐谱任务：在任务条里显示 10 个音符格子（教学逐个高亮 / 独立全显示）
+    if (q.id === 'bianzhongSong' && (q.state === 'active' || q.state === 'ready') && q.noteHtml) {
+      sub += q.noteHtml();
     }
     // 顶部任务条右端放「放弃」。state==='ready'（目标已完成、正在等领奖）时不给放弃，
     // 否则玩家会白打完一整个任务。
@@ -17542,17 +17570,40 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
     id: 'bianzhongSong', name: '编钟乐谱', state: 'available', completed: false, repeatable: false,
     x: 1717, z: -800,                       // 编钟架旁（古建城广场）
     desc: '走近古建城的春秋编钟，按顺序敲响这十个简谱音符：\n\n　5　1　1　1　1　5　6　7　1　1\n\n' +
-          '用子弹打在钟上、或拿近战武器走到钟前挥砍，都能敲响。三层里同名的钟算同一个音，敲错会从第一个音重新开始。\n\n' +
-          '完成后奖励金币与经验，并教你把准星调到 100% 精准的第一人称打法。',
+          '用子弹打在钟上、或拿近战武器走到钟前挥砍，都能敲响。三层里同名的钟算同一个音。\n\n' +
+          '先跟着教学点亮每个音符（敲错不罚），学会后再独立打出整串，完成给金币与经验。',
     rewardGold: 4200, rewardXp: 700,
     rewardText: '4200 金币　+　700 经验　+　🎯 第一人称精准打法教学',
-    seq: SEQ, noteIdx: 0,
+    seq: SEQ, noteIdx: 0, mode: 'tutorial',   // 【fix669】tutorial=教学（逐个亮、敲错不重置）；free=独立打出（敲错从头）
+    noteHtml() {
+      // 【fix669】10 个音符格子：教学阶段已完成=绿、当前该敲=金色闪烁闪烁、其余=暗；
+      // 独立阶段全部亮成"待打出"的白字（不再高亮引导），已打出的=绿。
+      const num = {do:'1',re:'2',mi:'3',fa:'4',sol:'5',la:'6',si:'7'};
+      const n = Math.min(this.noteIdx || 0, SEQ.length);
+      let h = '<div class="bz-notes">';
+      for (let i = 0; i < SEQ.length; i++) {
+        let cls = 'bz-note';
+        if (this.mode === 'tutorial') {
+          if (i < n) cls += ' done';
+          else if (i === n) cls += ' cur';
+        } else {
+          cls += (i < n) ? ' done' : '';
+        }
+        h += '<span class="' + cls + '">' + num[SEQ[i]] + '</span>';
+      }
+      return h + '</div>';
+    },
     objectiveText() {
       const n = Math.min(this.noteIdx || 0, SEQ.length);
-      return '按顺序敲响编钟：' + SEQ.slice(0, n).map(x => ({do:'1',re:'2',mi:'3',fa:'4',sol:'5',la:'6',si:'7'})[x]).join(' ') +
-             (n ? '（' + n + '/' + SEQ.length + '）' : '（0/' + SEQ.length + '）');
+      return this.mode === 'tutorial'
+        ? '教学：跟着高亮音符敲（' + n + '/' + SEQ.length + '）'
+        : '独立打出乐谱：5 1 1 1 1 5 6 7 1 1（' + n + '/' + SEQ.length + '）';
     },
-    phaseText() { return '钟就在光柱旁，朝准星方向开枪或近战挥砍'; }
+    phaseText() {
+      return this.mode === 'tutorial'
+        ? '金色音符是下一个要敲的，敲对才亮下一个；敲错不扣分'
+        : '教学完成！现在自己按顺序敲完整串，敲错要从头再来';
+    }
   };
   bq.marker = makeQuestMarker(bq.x, bq.z, terrainHeight(bq.x, bq.z));
   QUESTS.push(bq);
@@ -17560,36 +17611,50 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
   window.__bianzhongTaskOnNote = function (note) {
     const q = QUESTS.find(v => v.id === 'bianzhongSong');
     if (!q || q.state !== 'active') return;
+    const tutorial = q.mode !== 'free';
     const want = SEQ[q.noteIdx || 0];
     if (note === want) {
       q.noteIdx = (q.noteIdx || 0) + 1;
       q.progressValue = q.noteIdx;
       sfx('coin');
       if (q.noteIdx >= SEQ.length) {
-        // 敲满十个：立即发奖 + 永久完成（不走 claimQuest，省掉"回光柱领奖"这一步）
-        q.state = 'completed'; q.completed = true; q.progressValue = SEQ.length;
-        gold += q.rewardGold; addXp(q.rewardXp);
-        if (q.marker) {
-          scene.remove(q.marker.group);
-          q.marker.group.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
-          q.marker = null;
+        if (tutorial) {
+          // 【fix669】教学阶段敲满：切到独立阶段，音符清零，让玩家自己完整打一遍
+          q.mode = 'free'; q.noteIdx = 0; q.progressValue = 0;
+          setHint('教学完成！现在自己按顺序敲完整串：5 1 1 1 1 5 6 7 1 1');
+          floatText('教学完成 · 独立挑战', '#8fd6ff');
+          sfx('jump');
+        } else {
+          // 独立阶段敲满：立即发奖 + 永久完成（不走 claimQuest，省掉"回光柱领奖"这一步）
+          q.state = 'completed'; q.completed = true; q.progressValue = SEQ.length;
+          gold += q.rewardGold; addXp(q.rewardXp);
+          if (q.marker) {
+            scene.remove(q.marker.group);
+            q.marker.group.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
+            q.marker = null;
+          }
+          sfx('coin');
+          renderQuestTracker();
+          try { saveGame(); } catch (e) {}
+          const body = q.name + '\n\n+ ' + q.rewardGold + ' 金币\n+ ' + q.rewardXp + ' 经验\n\n' +
+            '🎯 想让准星 100% 精准命中编钟？建议切到第一人称：\n' +
+            '① 点左上角的地图，打开设置面板\n' +
+            '② 在设置里找到「人称切换」按钮\n' +
+            '③ 点「👁 第一人称」，镜头放到人物眼睛前，准星指哪打哪。';
+          showQuestResult(true, '编钟乐谱完成！', body, { firstPerson: true });
+          try { floatText('🎯 试试第一人称精准模式', '#ffd166'); } catch (e) {}
         }
-        sfx('coin');
-        renderQuestTracker();
-        try { saveGame(); } catch (e) {}
-        const body = q.name + '\n\n+ ' + q.rewardGold + ' 金币\n+ ' + q.rewardXp + ' 经验\n\n' +
-          '🎯 想让准星 100% 精准命中编钟？建议切到第一人称：\n' +
-          '① 点左上角的地图，打开设置面板\n' +
-          '② 在设置里找到「人称切换」按钮\n' +
-          '③ 点「👁 第一人称」，镜头放到人物眼睛前，准星指哪打哪。';
-        showQuestResult(true, '编钟乐谱完成！', body, { firstPerson: true });
-        try { floatText('🎯 试试第一人称精准模式', '#ffd166'); } catch (e) {}
       } else {
-        setHint('音符 ' + q.noteIdx + '/' + SEQ.length + '　♪ ' + note);
+        setHint((tutorial ? '教学 ' : '') + '音符 ' + q.noteIdx + '/' + SEQ.length + '　♪ ' + note);
         floatText('♪ ' + note + '　' + q.noteIdx + '/' + SEQ.length, '#ffd166');
       }
+    } else if (tutorial) {
+      // 【fix669】教学阶段敲错：不重置、不惩罚，只提示该敲哪个音
+      const num = {do:'1',re:'2',mi:'3',fa:'4',sol:'5',la:'6',si:'7'};
+      setHint('教学：这个音是 ' + num[want] + '，再试一次（♪ ' + note + ' 不对）');
+      floatText('再试一次 · 该敲 ' + num[want], '#ffd166');
     } else {
-      // 敲错：从头开始（保留当前这一次如果正好是第 1 个音）
+      // 独立阶段敲错：从头开始（保留当前这一次如果正好是第 1 个音）
       q.noteIdx = (note === SEQ[0]) ? 1 : 0;
       q.progressValue = q.noteIdx;
       setHint('音符错了，从头再来　♪ ' + note);
@@ -17599,7 +17664,7 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
   };
   window.__bianzhongQuest = function () {
     const q = QUESTS.find(v => v.id === 'bianzhongSong');
-    return q ? { state: q.state, noteIdx: q.noteIdx, seq: SEQ.join(' ') } : null;
+    return q ? { state: q.state, mode: q.mode, noteIdx: q.noteIdx, seq: SEQ.join(' ') } : null;
   };
 })();
 
@@ -17615,7 +17680,8 @@ function serializeQuestState() {
       // 却会读 s.progressValue（永远拿到 undefined → 恒为 0）。赛车任务的进度条因此
       // 在"存档 → 读档"后必然归零（虽然 11467 也会重置它，但字段本身应当对齐）。
       progressValue: q.progressValue || 0,
-      cooldownUntilDay: q.cooldownUntilDay || 0
+      cooldownUntilDay: q.cooldownUntilDay || 0,
+      mode: q.mode || 'tutorial'   // 【fix669】编钟乐谱任务的教学/独立阶段
     };
   }
   return out;
@@ -17631,6 +17697,7 @@ function deserializeQuestState(saved) {
     q.startedWithHeli = !!s.startedWithHeli;
     q.progressValue = s.progressValue || 0;
     q.cooldownUntilDay = s.cooldownUntilDay || 0;
+    if (q.id === 'bianzhongSong') q.mode = s.mode || 'tutorial';   // 【fix669】编钟教学/独立阶段读档恢复
     // 防呆：冷却到期日正常情况下最多比当前昼夜多 1（= worldDay + 1）。若存档损坏/版本迁移
     // 导致它异常遥远，就把它夹回 worldDay + 1，否则赛车任务会卡在冷却里永远消失。
     if (q.cooldownUntilDay > worldDay + 1) q.cooldownUntilDay = worldDay + 1;
