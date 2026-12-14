@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261214-fix670-bianzhong-sign-hit">
+<meta name="cf-build" content="20261214-fix671-bzrelocate-sniper-scope">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -17568,7 +17568,7 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
   const SEQ = ['sol', 'do', 'do', 'do', 'do', 'sol', 'la', 'si', 'do', 'do'];   // 5 1 1 1 1 5 6 7 1 1
   const bq = {
     id: 'bianzhongSong', name: '编钟乐谱', state: 'available', completed: false, repeatable: false,
-    x: 1717, z: -800,                       // 编钟架旁（古建城广场）
+    x: 1713, z: -734,                       // 【fix671】编钟架旁，随编钟整体搬到 (1707,-742)
     desc: '走近古建城的春秋编钟，按顺序敲响这十个简谱音符：\n\n　5　1　1　1　1　5　6　7　1　1\n\n' +
           '用子弹打在钟上、或拿近战武器走到钟前挥砍，都能敲响。三层里同名的钟算同一个音。\n\n' +
           '先跟着教学点亮每个音符（敲错不罚），学会后再独立打出整串，完成给金币与经验。',
@@ -19928,13 +19928,20 @@ var scoping = false;
 // false = 连发（点一下打 1 发）；true = 齐发（一次 4 发齐射）。由右下角「连发/齐发」按钮切换。
 var salvoMode = false;
 var SCOPE_TIME_SCALE = 0.5;
+// 【fix671】狙击开镜放大倍数：用 camera.zoom=2（PerspectiveCamera 标准放大），不用 fov——
+// 主循环多处（第一人称/过场/死亡镜头）会写 camera.fov=60，改 fov 会被下一帧冲掉。
 function setScoping(on) {
   on = !!on;
   if (scoping === on) return;
   scoping = on;
+  window.__cfScopeLock = on;   // 给 updateCrosshair 读：开镜时准星/红十字强制锁屏幕中心
+  try {
+    camera.zoom = on ? 2 : 1;
+    camera.updateProjectionMatrix();
+  } catch (e) {}
   const ov = document.getElementById('scopeOverlay');
-  if (ov) ov.style.display = on ? 'block' : 'none';
-  if (on) setHint('瞄准中：时间 0.5 倍 · 击杀不升星不引仇恨 · 再点一次「瞄准」退出');
+  if (ov) { ov.style.display = on ? 'block' : 'none'; if (on) { ov.style.setProperty('--sx', '0px'); ov.style.setProperty('--sy', '0px'); } }
+  if (on) setHint('瞄准中：2 倍放大 · 时间 0.5 倍 · 移动鼠标转视角射击 · 再点一次「瞄准」退出');
   else setHint('已收镜');
 }
 const scopeBtnEl = document.getElementById('scopeBtn');
@@ -20298,6 +20305,8 @@ addEventListener('contextmenu', e => {
 });
 addEventListener('mousedown', e => {
   if (e.button !== 2) return;                                  // 只处理右键
+  // 【fix671】开镜期间右键不再转视角（开镜靠鼠标移动直接转视角，右键失效）
+  if (typeof scoping !== 'undefined' && scoping) return;
   if (e.target && e.target.closest && isUiTouch(e.target)) return;  // 点到 UI 上（含面板）不转视角
   pcLookActive = true; pcLookLX = e.clientX; pcLookLY = e.clientY;
   e.preventDefault();
@@ -27482,6 +27491,12 @@ function shoot(w, count) {
   if (w.pierce) {
     // 【fix524】先求墙的位置：狙击枪穿人不穿墙，弹道最终停在墙上
     const bhit = buildingHit(fx, fz, w.range);
+    // 【fix671·2026-12-14·用户："狙击枪打在编钟上没有声音"】
+    // 狙击枪走 pierce 分支：命中建筑后只画火花、不走 applyBulletHit 的 bld 分派（那里才有编钟发声）。
+    // buildingHit 返回的 bhit.b 就是命中的建筑盒；若是编钟，直接按 bzIdx 敲响对应音。
+    if (bhit && bhit.b && bhit.b.isBianzhong && window.__bianzhong && window.__bianzhong.strike) {
+      window.__bianzhong.strike(bhit.b.bzIdx, bhit.y);
+    }
     const hits = rayPierce(fx, fz, bhit ? bhit.dist : w.range);
     const lastO = hits.length ? hits[hits.length - 1].o : null;
     let farX = bhit ? bhit.x : (lastO ? lastO.x : px + fx * w.range);
@@ -30058,6 +30073,18 @@ const _centerNDC = new THREE.Vector2(0, 0);
 let mouseActive = false;
 addEventListener('mousemove', e => {
   if (isMobile) return;   // 手机用右手滑动调视角，忽略可能触发的合成鼠标事件
+  // 【fix671·2026-12-14·用户："开镜瞄准后红十字始终在圆圈中间，靠鼠标移动视角，右键无用"】
+  // 开镜时：准星锁屏幕中心、鼠标移动改为转动视角（相机 yaw/pitch），不移动准星。
+  // 鼠标位置不再喂给 mouseNDC/aimCur（否则弹道跟着鼠标跑、和锁在中心的红十字对不上）。
+  if (window.__cfScopeLock && state === 'walk') {
+    mouseNDC.x = 0; mouseNDC.y = 0;
+    aimCurX = 0; aimCurY = 0;
+    try {
+      camYaw += (e.movementX || 0) * LOOK_SENS * lookSensMul();
+      camPitch = THREE.MathUtils.clamp(camPitch + (e.movementY || 0) * LOOK_SENS * lookSensMul(), -0.7, 1.2);
+    } catch (e2) {}
+    return;
+  }
   mouseActive = true;
   mouseNDC.x = (e.clientX / innerWidth) * 2 - 1;
   mouseNDC.y = -(e.clientY / innerHeight) * 2 + 1;
@@ -30067,6 +30094,13 @@ addEventListener('mousemove', e => {
   aimCurY = e.clientY - innerHeight * 0.5;
 });
 function aimDirection() {
+  // 【fix671】开镜时弹道 = 相机正前方（红十字锁在镜圈正中）；鼠标只转视角，不改弹道方向。
+  if (window.__cfScopeLock && state === 'walk') {
+    raycaster.setFromCamera(_centerNDC, camera);
+    const _cr = raycaster.ray;
+    const _cdx = _cr.direction.x, _cdz = _cr.direction.z, _cl = Math.hypot(_cdx, _cdz);
+    if (_cl > 1e-4) return { x: _cdx / _cl, z: _cdz / _cl };
+  }
   if (mouseActive) {
     raycaster.setFromCamera(mouseNDC, camera);
     const r = raycaster.ray;
@@ -30175,6 +30209,9 @@ const maxOff = Math.min(innerWidth, innerHeight) * (inVeh ? 0.62 : CROSSHAIR_MAX
     syncAimCursorNDC();
     tx = aimCurX;
     ty = aimCurY;
+    // 【fix671】开镜时准星强制锁屏幕中心：红十字永远待在圆形视场正中，
+    // 靠鼠标转视角把目标套进准星（弹道也走相机正前方，见 aimDirection）。
+    if (window.__cfScopeLock && state === 'walk') { tx = 0; ty = 0; _chX = 0; _chY = 0; _chReady = true; }
   } else {
     // 载具（直升机/坦克）：炮口是真实的 3D 朝向，投影才有意义，保持原逻辑
     // 瞄准点跑到相机背后时投影会翻转，这种情况直接退回屏幕中心
@@ -30202,8 +30239,9 @@ const maxOff = Math.min(innerWidth, innerHeight) * (inVeh ? 0.62 : CROSSHAIR_MAX
   // 【fix152】开镜时红色十字必须画在**真实弹道落点**（绿准星所在处），
   // 原来它焊死在屏幕正中，弹道却跟着绿准星走 —— 用户说的"红十字是假的"就是这个。
   if (scopeOverlayEl && typeof scoping !== 'undefined' && scoping) {
-    scopeOverlayEl.style.setProperty('--sx', _chX.toFixed(1) + 'px');
-    scopeOverlayEl.style.setProperty('--sy', _chY.toFixed(1) + 'px');
+    // 【fix671】红十字锁镜圈中心：开镜时 --sx/--sy 恒 0（fix152 的"跟随弹道落点"仅在未开镜保留）
+    scopeOverlayEl.style.setProperty('--sx', (window.__cfScopeLock ? 0 : _chX).toFixed(1) + 'px');
+    scopeOverlayEl.style.setProperty('--sy', (window.__cfScopeLock ? 0 : _chY).toFixed(1) + 'px');
   }
   // 位移不到 0.3px 就不碰 DOM，省掉每帧一次样式写入
   if (Math.abs(_chX - _chLastX) < 0.3 && Math.abs(_chY - _chLastY) < 0.3) return;
@@ -33405,7 +33443,8 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
       }
     }
     // 【fix670】车撞编钟相应部位发声：只在编钟附近 + 有速度时做精确盒重叠，避免每帧全局扫描。
-    if (window.__bianzhongCarImpact && p.x > 1680 && p.x < 1742 && p.z > -826 && p.z < -788 && Math.abs(speed.v) > 3.5) {
+    // 【fix671】编钟搬到 (1707,-742)，包围盒同步偏移 dx=-4/dz=+66
+    if (window.__bianzhongCarImpact && p.x > 1676 && p.x < 1738 && p.z > -760 && p.z < -722 && Math.abs(speed.v) > 3.5) {
       try { window.__bianzhongCarImpact(p.x, p.z, _carFeetY, currentCar.radius); } catch (e) {}
     }
     const _impact = Math.hypot(p.x - _pbx, p.z - _pbz);
@@ -38889,7 +38928,9 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
   // ⚠️ 每口钟都单独登记进 buildings（isBianzhong + bzIdx），子弹打中哪个盒子就响哪个音；
   //    三块合并网格用 registerDynamicObject 排除在静态合批之外，否则合批会把逐件引用并掉。
   (function buildBianzhong() {
-    const CX = 1711, CZ = -808, GY = 0;
+    // 【fix671·2026-12-14·用户："再把编钟放在我现在这个坐标位置"】
+    // 原址 (1711,-808)，用户站在 (1707,-742) 处要求把编钟搬到脚下，整体偏移 dx=-4 / dz=+66。
+    const CX = 1707, CZ = -742, GY = 0;
     // 【fix666·2026-12-14·用户："再好看一点、再大一点、模型再细致一点、整体再大一点"】
     // 整体由 ~14.8m 宽 / 8.6m 高放大到 ~22.6m 宽 / 12.7m 高（约 1.45 倍）。
     // 参照曾侯乙编钟的漆木架形制：础石 + 朱漆立柱 + 柱头斗拱 + 三层横梁 + 金彩绘带 +
@@ -40862,7 +40903,7 @@ setInterval(function () {
     [1946, 237], [1796, 37], [1840, 37], [1930, 190], [1945, 35],
     [1880, 37], [1892, 67], [1910, 38], [1848, 71], [1800, 67],
     [2025, -120],  // 【fix505】荷芷署门前（南墙 ZS=-140 外侧甬道），对应 INFO 最后一项
-    [1724, -814]   // 【fix666】春秋编钟（钟架侧边，不再挡住放大后的模型主体）
+    [1720, -748]   // 【fix666/671】春秋编钟（钟架侧边；fix671 随编钟整体搬到 (1707,-742)，偏移 dx=-4/dz=+66）
   ];
   window.__folkHardReset = function () {
     try {
