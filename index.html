@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261214-fix672-bzhint-keep-explain">
+<meta name="cf-build" content="20261214-fix673-scope-dir-sens">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -20120,6 +20120,17 @@ function applyAimDrag(dx, dy) {
     vehAimYaw = THREE.MathUtils.clamp(vehAimYaw - dx * AIM_DRAG_SENS * _vAimSens * lookSensMul(), -0.85, 0.85);
     vehAimPitch = THREE.MathUtils.clamp(vehAimPitch - dy * AIM_DRAG_SENS * _vAimSens * lookSensMul(), VEH_AIM_PITCH_MIN, VEH_AIM_PITCH_MAX);
   } else if (state === 'walk') {
+    // 【fix673·2026-12-14·用户："开镜后左右移动视角是反的，灵敏度太高"】
+    // 开镜走狙击镜：准星锁屏幕中心（不动 aimCurX/Y），拖动 = 纯转视角。
+    // 方向：普通拖准星那条是 camYaw -= dx（面朝+z 时屏幕右=世界-x），但那是"移动准星"；
+    //       开镜是"转动相机视角"，要和鼠标开镜一致用 **加号**（往右拖→视角往右），用户实测原来反了。
+    // 灵敏度：降到 0.35（原 0.62 在 2 倍放大后太飘）。
+    if (window.__cfScopeLock) {
+      const _SV = 0.35;
+      camYaw += dx * LOOK_SENS * lookSensMul() * _SV;
+      camPitch = THREE.MathUtils.clamp(camPitch + dy * LOOK_SENS * lookSensMul() * _SV, -0.7, 1.2);
+      return;
+    }
     // 【2026-10-13】长按开火键拖动 = **直接移动屏幕上的准星光标**（aimCurX/Y）。
     // 不再走 walkAimYaw/walkAimPitch 那套"角度偏移"，因为现在准星是屏幕空间的实体光标，
     // 弹道由它的反投影决定，两者必须共用同一个量，否则又会"准星和弹道对不上"。
@@ -20263,8 +20274,15 @@ addEventListener('touchmove', e => {
         vehAimPitch = Math.max(VEH_AIM_PITCH_MIN, Math.min(VEH_AIM_PITCH_MAX,
           vehAimPitch - (t.clientY - lookLY) * LOOK_SENS * lookSensMul() * _vAimSens));   // 上滑 = 往上瞄
       } else {
-        camYaw -= (t.clientX - lookLX) * LOOK_SENS * lookSensMul();          // 左右滑动：水平转视角
-        camPitch = Math.max(-0.7, Math.min(1.2, camPitch + (t.clientY - lookLY) * LOOK_SENS * lookSensMul()));   // 上下滑动：俯仰（上滑抬头）
+        // 【fix673】开镜滑屏转视角：方向改加号（原来减号左右反）、灵敏度 0.35（原满值在 2 倍放大后太飘）
+        if (window.__cfScopeLock) {
+          const _SV = 0.35;
+          camYaw += (t.clientX - lookLX) * LOOK_SENS * lookSensMul() * _SV;
+          camPitch = Math.max(-0.7, Math.min(1.2, camPitch + (t.clientY - lookLY) * LOOK_SENS * lookSensMul() * _SV));
+        } else {
+          camYaw -= (t.clientX - lookLX) * LOOK_SENS * lookSensMul();          // 左右滑动：水平转视角
+          camPitch = Math.max(-0.7, Math.min(1.2, camPitch + (t.clientY - lookLY) * LOOK_SENS * lookSensMul()));   // 上下滑动：俯仰（上滑抬头）
+        }
         // 【2026-10-13 用户要求】滑动屏幕也要能调准星 → 同向推动准星光标。
         // 这样"滑动转视角"和"长按开火键调准星"两种手势都能移动准星，
         // 且弹道由准星反投影得到，天然"指哪打哪"。
@@ -30080,8 +30098,9 @@ addEventListener('mousemove', e => {
     mouseNDC.x = 0; mouseNDC.y = 0;
     aimCurX = 0; aimCurY = 0;
     try {
-      camYaw += (e.movementX || 0) * LOOK_SENS * lookSensMul();
-      camPitch = THREE.MathUtils.clamp(camPitch + (e.movementY || 0) * LOOK_SENS * lookSensMul(), -0.7, 1.2);
+      // 【fix673】开镜灵敏度降到 0.35（2 倍放大后原满值太飘），方向与手机拖动统一（往右→视角往右）
+      camYaw += (e.movementX || 0) * LOOK_SENS * lookSensMul() * 0.35;
+      camPitch = THREE.MathUtils.clamp(camPitch + (e.movementY || 0) * LOOK_SENS * lookSensMul() * 0.35, -0.7, 1.2);
     } catch (e2) {}
     return;
   }
