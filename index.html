@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261214-fix666-bianzhong-detail">
+<meta name="cf-build" content="20261214-fix667-bianzhong-quest">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -59,6 +59,11 @@
   /* 十字缩小（2026-10-13 用户要求"稍微做的小一点"）：20px → 14px，粗细仍 2px，居中偏移 9px → 6px */
   #crosshair::before { left: 6px; top: 0; width: 2px; height: 14px; }
   #crosshair::after { top: 6px; left: 0; height: 2px; width: 14px; }
+  /* 【fix667】第一人称精准模式：准星加一圈细描边+中心点，视觉上强调"指哪打哪" */
+  #crosshair.fp-precision { width: 18px; height: 18px; }
+  #crosshair.fp-precision::before { left: 8px; top: 0; height: 18px; width: 2px; }
+  #crosshair.fp-precision::after { top: 8px; left: 0; width: 18px; height: 2px; }
+  #crosshair.fp-precision { box-shadow: 0 0 0 1px rgba(70,255,120,0.55), inset 0 0 0 6px rgba(70,255,120,0); border-radius: 50%; }
   #stars { font-size: 18px; letter-spacing: 2px; margin-top: 2px; }
   /* 半颗星（2026-10-13 用户报"半星一直显示成一颗"）：
      整星金色实心、半星用渐变裁剪成"左半金 / 右半暗"、空星空心。 */
@@ -1068,6 +1073,8 @@
       <div class="qr-title" id="qrTitle">任务完成</div>
       <div class="qr-body" id="qrBody"></div>
       <div class="qr-btn" id="qrOk">确定</div>
+      <!-- 【fix667】编钟任务完成专用：一键进入第一人称精准模式 -->
+      <div class="qr-btn" id="qrFirstPerson" style="display:none;margin-left:10px;background:#8fd6ff;color:#04121f">👁 进入第一人称</div>
     </div>
   </div>
   <!-- 【fix574b】外族入侵：接取后先调配部队，点“开始阻击”才放外敌进城的面板 -->
@@ -15953,7 +15960,7 @@ document.getElementById('invDeploy').addEventListener('click', e => {
   }
 });
 
-function showQuestResult(ok, title, body) {
+function showQuestResult(ok, title, body, opts) {
   questResultOpen = true;
   const el = document.getElementById('questResult');
   const card = el.querySelector('.qr-card');
@@ -15961,14 +15968,26 @@ function showQuestResult(ok, title, body) {
   document.getElementById('qrTitle').textContent = title;
   document.getElementById('qrBody').textContent = body;
   el.style.display = 'flex';
+  // 【fix667】可选「进入第一人称」按钮（编钟任务完成后出现）
+  const fpBtn = document.getElementById('qrFirstPerson');
+  if (fpBtn) fpBtn.style.display = (opts && opts.firstPerson) ? 'inline-block' : 'none';
 }
 function closeQuestResult() {
   questResultOpen = false;
   document.getElementById('questResult').style.display = 'none';
+  const fpBtn = document.getElementById('qrFirstPerson');
+  if (fpBtn) fpBtn.style.display = 'none';
 }
 document.getElementById('qoYes').addEventListener('click', () => closeQuestOffer(true));
 document.getElementById('qoNo').addEventListener('click', () => closeQuestOffer(false));
 document.getElementById('qrOk').addEventListener('click', closeQuestResult);
+// 【fix667】编钟任务结算里的一键进入第一人称
+document.getElementById('qrFirstPerson').addEventListener('click', () => {
+  closeQuestResult();
+  try { setViewMode(true); } catch (e) {}
+  try { floatText('第一人称 · 准星指哪打哪', '#8fd6ff'); } catch (e) {}
+  try { setHint('第一人称：准星已锁定，指哪打哪；可在 左上角地图 → 设置 → 人称切换 改回'); } catch (e) {}
+});
 
 function acceptQuest(id) {
   const q = QUESTS.find(v => v.id === id);
@@ -16010,6 +16029,10 @@ function acceptQuest(id) {
       if (!_wasFP) floatText('已自动进入第一人称', '#8fd6ff');
     } catch (e) { console.error('[invFP]', e); }
     try { openInvDeploy(); } catch (e) { console.error('[invDeploy]', e); }
+  }
+  // 【fix667】编钟任务：接取时提示第一人称更精准 + 设置路径（不强制切换）
+  if (id === 'bianzhongSong') {
+    setHint('提示：第一人称下准星 100% 精准（指哪打哪）。想切换：左上角地图 → 设置 → 人称切换按钮');
   }
 }
 function completeQuest(id) {
@@ -17507,6 +17530,77 @@ var questBridge = { despawnRaceCar: null, RACE_CHECKS: 6 };
   };
   invQuest.marker = makeQuestMarker(invQuest.x, invQuest.z, terrainHeight(invQuest.x, invQuest.z));
   QUESTS.push(invQuest);
+})();
+
+// 【fix667·2026-12-14·用户："再加一个编钟任务，一次性的做完就不会再出现，就放在编钟旁边，
+//   任务就是敲响10个简谱音符 5111156711，完成任务之后给相应的奖励"】
+// 简谱→音名：1=do 2=re 3=mi 4=fa 5=sol 6=la 7=si；三层的同名钟都算同一个音。
+// 一次性：完成后 state='completed'（非 repeatable），存档持久化，光柱永久消失、不再刷新。
+(function addBianzhongQuest() {
+  const SEQ = ['sol', 'do', 'do', 'do', 'do', 'sol', 'la', 'si', 'do', 'do'];   // 5 1 1 1 1 5 6 7 1 1
+  const bq = {
+    id: 'bianzhongSong', name: '编钟乐谱', state: 'available', completed: false, repeatable: false,
+    x: 1717, z: -800,                       // 编钟架旁（古建城广场）
+    desc: '走近古建城的春秋编钟，按顺序敲响这十个简谱音符：\n\n　5　1　1　1　1　5　6　7　1　1\n\n' +
+          '用子弹打在钟上、或拿近战武器走到钟前挥砍，都能敲响。三层里同名的钟算同一个音，敲错会从第一个音重新开始。\n\n' +
+          '完成后奖励金币与经验，并教你把准星调到 100% 精准的第一人称打法。',
+    rewardGold: 4200, rewardXp: 700,
+    rewardText: '4200 金币　+　700 经验　+　🎯 第一人称精准打法教学',
+    seq: SEQ, noteIdx: 0,
+    objectiveText() {
+      const n = Math.min(this.noteIdx || 0, SEQ.length);
+      return '按顺序敲响编钟：' + SEQ.slice(0, n).map(x => ({do:'1',re:'2',mi:'3',fa:'4',sol:'5',la:'6',si:'7'})[x]).join(' ') +
+             (n ? '（' + n + '/' + SEQ.length + '）' : '（0/' + SEQ.length + '）');
+    },
+    phaseText() { return '钟就在光柱旁，朝准星方向开枪或近战挥砍'; }
+  };
+  bq.marker = makeQuestMarker(bq.x, bq.z, terrainHeight(bq.x, bq.z));
+  QUESTS.push(bq);
+  // 敲钟钩子：由 bianzhongStrike() 在每次真的敲响一口钟时调用（音符名 do/re/...）。
+  window.__bianzhongTaskOnNote = function (note) {
+    const q = QUESTS.find(v => v.id === 'bianzhongSong');
+    if (!q || q.state !== 'active') return;
+    const want = SEQ[q.noteIdx || 0];
+    if (note === want) {
+      q.noteIdx = (q.noteIdx || 0) + 1;
+      q.progressValue = q.noteIdx;
+      sfx('coin');
+      if (q.noteIdx >= SEQ.length) {
+        // 敲满十个：立即发奖 + 永久完成（不走 claimQuest，省掉"回光柱领奖"这一步）
+        q.state = 'completed'; q.completed = true; q.progressValue = SEQ.length;
+        gold += q.rewardGold; addXp(q.rewardXp);
+        if (q.marker) {
+          scene.remove(q.marker.group);
+          q.marker.group.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
+          q.marker = null;
+        }
+        sfx('coin');
+        renderQuestTracker();
+        try { saveGame(); } catch (e) {}
+        const body = q.name + '\n\n+ ' + q.rewardGold + ' 金币\n+ ' + q.rewardXp + ' 经验\n\n' +
+          '🎯 想让准星 100% 精准命中编钟？建议切到第一人称：\n' +
+          '① 点左上角的地图，打开设置面板\n' +
+          '② 在设置里找到「人称切换」按钮\n' +
+          '③ 点「👁 第一人称」，镜头放到人物眼睛前，准星指哪打哪。';
+        showQuestResult(true, '编钟乐谱完成！', body, { firstPerson: true });
+        try { floatText('🎯 试试第一人称精准模式', '#ffd166'); } catch (e) {}
+      } else {
+        setHint('音符 ' + q.noteIdx + '/' + SEQ.length + '　♪ ' + note);
+        floatText('♪ ' + note + '　' + q.noteIdx + '/' + SEQ.length, '#ffd166');
+      }
+    } else {
+      // 敲错：从头开始（保留当前这一次如果正好是第 1 个音）
+      q.noteIdx = (note === SEQ[0]) ? 1 : 0;
+      q.progressValue = q.noteIdx;
+      setHint('音符错了，从头再来　♪ ' + note);
+      floatText('错音！重新开始', '#ff6b6b');
+    }
+    renderQuestTracker();
+  };
+  window.__bianzhongQuest = function () {
+    const q = QUESTS.find(v => v.id === 'bianzhongSong');
+    return q ? { state: q.state, noteIdx: q.noteIdx, seq: SEQ.join(' ') } : null;
+  };
 })();
 
 // ---- 存档：任务状态 ----
@@ -31615,6 +31709,7 @@ function updateDayNight(dt) {
     updateStreetLights();
     updateInvTorchLights(nightF);   // 【fix578】战场火把真光源：近身 3/4 盏跟随玩家
     updateHqLights();      // Task #8：大本营夜间照明（内部按 nightF + 距离自行开关）
+    try { updateBianzhongCandles(performance.now() / 1000); } catch (e) {}   // 【fix667】编钟烛台夜间照明
     updateFerrisLights();  // Task #9：摩天轮底部 LED 灯圈的上照灯
     updateSoccerPitchLights();   // 【2026-10-19·fix22】南岛球场四角泛光灯（夜里按 nightF 点亮）
   }
@@ -38827,7 +38922,82 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
     const mGold = mk(bins.gold, new THREE.MeshLambertMaterial({ color: 0xd9b44a, side: THREE.DoubleSide }), 'bianzhong-gold');
     const mJade = mk(bins.jade, new THREE.MeshLambertMaterial({ color: 0x4f8f6e }), 'bianzhong-beast');
     window.__bianzhong = { x: CX, z: CZ, bells: bells, bellBoxes: bellBoxes, meshes: [mStone, mWood, mLacq, mBronze, mGold, mJade], struck: 0 };
+
+    // 【fix667·2026-12-14·用户："给编钟上面放2个蜡烛装饰美观，夜晚来临的时候照明这一块地方"】
+    // 钟架顶梁两端各一支青铜烛台：蜡身(自发光暖色) + 三层火苗 + 地面光斑；
+    // 夜里按 nightF 点亮 2 盏 PointLight 照亮整片钟架（和球场/大本营夜间灯同一套机制），
+    // 白天 visible=false 不进着色器，零光照开销。
+    const candleXs = [CX - HALF + 1.2, CX + HALF - 1.2];
+    const candleY = GY + BASE_H + POST_H + 2.15;   // 略高于柱顶蹲兽
+    const waxMat = new THREE.MeshBasicMaterial({ color: 0xffe7b0 });
+    const flameMats = [];
+    const candleLights = [];
+    const candleFlames = [];
+    const _halo = (typeof makeGlowTexture === 'function') ? makeGlowTexture() : null;
+    for (let ci = 0; ci < candleXs.length; ci++) {
+      const cxp = candleXs[ci];
+      // 青铜烛台 + 蜡身（合并进 bronze bin 前已 mk 完，这里单独建小网格）
+      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, 0.24, 10), new THREE.MeshLambertMaterial({ color: 0x8a7447, side: THREE.DoubleSide }));
+      stand.position.set(cxp, candleY - 0.55, CZ); scene.add(stand); registerDynamicObject(stand);
+      const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.22, 1.05, 10), waxMat);
+      wax.position.set(cxp, candleY - 0.02, CZ); scene.add(wax); registerDynamicObject(wax);
+      const wick = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 6), new THREE.MeshBasicMaterial({ color: 0x2a1a0a }));
+      wick.position.set(cxp, candleY + 0.58, CZ); scene.add(wick); registerDynamicObject(wick);
+      // 三层火苗（锥体，加色混合）
+      const flameGroup = [];
+      const fspec = [[0.30, 0.92, 0xff6a12, 0.82], [0.20, 0.66, 0xffa63a, 0.88], [0.11, 0.42, 0xffe9a8, 0.96]];
+      for (const fs of fspec) {
+        const fm = new THREE.MeshBasicMaterial({ color: fs[2], transparent: true, opacity: fs[3], depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+        const f = new THREE.Mesh(new THREE.ConeGeometry(fs[0], fs[1], 8), fm);
+        f.position.set(cxp, candleY + 0.72 + fs[1] * 0.32, CZ); f.visible = false; scene.add(f); registerDynamicObject(f);
+        flameGroup.push(f); flameMats.push(fm); candleFlames.push(f);
+      }
+      // 地面光斑
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(5.2, 20), new THREE.MeshBasicMaterial({ color: 0xffb35c, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+      pool.rotation.x = -Math.PI / 2; pool.position.set(cxp, GY + 0.12, CZ + 1.6); scene.add(pool); registerDynamicObject(pool);
+      // 真光源（夜里点亮）
+      const pl = new THREE.PointLight(0xffb060, 0, 26, 2);
+      pl.position.set(cxp, candleY + 1.2, CZ + 0.6); pl.userData.base = 3.4; pl.userData.pool = pool; pl.visible = false;
+      scene.add(pl); candleLights.push(pl);
+      window.__bianzhong.candlePool = window.__bianzhong.candlePool || [];
+      window.__bianzhong.candlePool.push(pool);
+    }
+    window.__bianzhong.candleLights = candleLights;
+    window.__bianzhong.candleFlames = candleFlames;
+
+    // 【fix667】碰撞：整架钟架（四立柱 + 三横梁 + 石台）登记为实体盒，
+    // 行人/车辆无法穿过。子弹命中仍走上面 21 个独立钟盒（isBianzhong），互不干扰。
+    const colBoxes = [];
+    const addCol = (minX, maxX, minY, maxY, minZ, maxZ) => colBoxes.push({ minX, maxX, minY, top: maxY, minZ, maxZ });
+    addCol(CX - HALF - 0.7, CX + HALF + 0.7, 0, GY + BASE_H + 0.4, CZ - 2.6, CZ + 3.4);   // 石台
+    for (const px of [CX - HALF, CX - 3.20, CX + 3.20, CX + HALF]) addCol(px - 0.45, px + 0.45, GY + BASE_H, GY + BASE_H + POST_H, CZ - 0.45, CZ + 0.45);  // 立柱
+    for (const T of TIERS) addCol(CX - HALF - 1, CX + HALF + 1, GY + T.beamY - 0.36, GY + T.beamY + 0.36, CZ - 0.35, CZ + 0.35);  // 横梁
+    for (const b of colBoxes) buildings.push(b);
+    window.__bianzhong.collisionBoxes = colBoxes;
   })();
+
+  // 【fix667】编钟烛台夜间照明：夜里按 nightF 淡入 2 盏点光源 + 地面光斑 + 火苗跳动。
+  function updateBianzhongCandles(t, forceNightF) {
+    const BZ = window.__bianzhong;
+    if (!BZ || !BZ.candleLights) return;
+    // 【fix667】forceNightF 仅供 CDP 验证注入昼夜（无头静态页 dayLightF 不随 worldTime 推进）
+    const nightF = (typeof forceNightF === 'number') ? forceNightF : Math.max(0, Math.min(1, 1 - dayLightF * 1.7));
+    const on = nightF >= 0.04;
+    const flick = 0.9 + Math.sin(t * 6.3) * 0.06 + Math.sin(t * 11.7) * 0.04;
+    for (let i = 0; i < BZ.candleLights.length; i++) {
+      const pl = BZ.candleLights[i];
+      if (!on) { pl.visible = false; pl.intensity = 0; if (pl.userData.pool) pl.userData.pool.material.opacity = 0; continue; }
+      pl.visible = true;
+      pl.intensity = pl.userData.base * nightF * flick;
+      if (pl.userData.pool) pl.userData.pool.material.opacity = 0.42 * nightF * flick;
+    }
+    if (BZ.candleFlames) for (let i = 0; i < BZ.candleFlames.length; i++) {
+      const f = BZ.candleFlames[i];
+      f.visible = on;
+      f.scale.set(0.9 + Math.sin(t * 5 + i) * 0.12, 0.92 + Math.sin(t * 7.3 + i * 2) * 0.16, 1);
+    }
+  }
+  window.__bzCandleUpdate = updateBianzhongCandles;   // 【fix667】CDP 验证钩子
 
   // 【fix665】编钟发声：子弹打中哪口钟就响哪个音（合瓦形铜钟一钟一音，这里按钟体大小排音阶）。
   // 音色用 Web Audio 合成：基音 + 低八度嗡鸣 + 2.0/2.76/5.4 三个非谐分音（钟类乐器的特征分音），
@@ -38857,6 +39027,8 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
     sfxGain = g0;
     try { spawnBurst(b.x, b.z, 0xffd166, 4, (typeof hy === 'number' ? hy : b.top - 0.3)); } catch (e) {}
     try { floatText('♪ ' + b.note, '#ffd166'); } catch (e) {}
+    // 【fix667】推进一次性编钟任务：按顺序敲 5 1 1 1 1 5 6 7 1 1
+    try { if (window.__bianzhongTaskOnNote) window.__bianzhongTaskOnNote(b.note); } catch (e) {}
     // 成就：集齐 do re mi fa sol la si 七个音
     try {
       ACHY.bzSeen = ACHY.bzSeen || {};
@@ -43216,6 +43388,10 @@ function syncViewModeButtons() {
   const _f = document.getElementById('viewFirstBtn'), _t = document.getElementById('viewThirdBtn');
   if (_f) _f.classList.toggle('active', !!PROGRESS.firstPerson);
   if (_t) _t.classList.toggle('active', !PROGRESS.firstPerson);
+  // 【fix667】第一人称精准标记与准星样式跟随视角状态（读档/初始化也一致）
+  window.__fpPrecision = !!PROGRESS.firstPerson;
+  const ch = document.getElementById('crosshair');
+  if (ch) ch.classList.toggle('fp-precision', !!PROGRESS.firstPerson);
 }
 // silent=true：只切视角、不写顶部提示（入侵结算/清理时用，避免覆盖结算文案）。
 function setViewMode(first, silent) {
@@ -43227,6 +43403,10 @@ function setViewMode(first, silent) {
   if (!want && state === 'walk' && person) person.visible = true;
   if (!want && fpViewRig) fpViewRig.visible = false;   // 【fix517】切回第三人称立刻收起视图模型
   camDistSmooth = 0;
+  // 【fix667】第一人称精准模式标记：弹道严格沿准星射线（见 shoot()，无随机散布），
+  // 准星即准星反投影落点，"准星指哪 = 子弹打哪"100% 成立；这里挂标记供提示/调试读取。
+  window.__fpPrecision = want;
+  if (crosshairEl) crosshairEl.classList.toggle('fp-precision', want);
   syncViewModeButtons();
   try { saveGame(); } catch (e) {}
   if (!silent) { try { setHint(want ? '第一人称：镜头已放到人物眼睛前方' : '第三人称：背后跟随视角'); } catch (e) {} }
