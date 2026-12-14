@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261214-fix669-bianzhong-tutorial">
+<meta name="cf-build" content="20261214-fix670-bianzhong-sign-hit">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -33404,6 +33404,10 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
         circleVsAABB(p, currentCar.radius, { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ });
       }
     }
+    // 【fix670】车撞编钟相应部位发声：只在编钟附近 + 有速度时做精确盒重叠，避免每帧全局扫描。
+    if (window.__bianzhongCarImpact && p.x > 1680 && p.x < 1742 && p.z > -826 && p.z < -788 && Math.abs(speed.v) > 3.5) {
+      try { window.__bianzhongCarImpact(p.x, p.z, _carFeetY, currentCar.radius); } catch (e) {}
+    }
     const _impact = Math.hypot(p.x - _pbx, p.z - _pbz);
     if (_impact > 0.05 && Math.abs(speed.v) > 5) { const _dmg = Math.min(5, Math.floor(_impact * 10 + Math.abs(speed.v) * 0.1)); if (_dmg >= 1 && carHitCooldown(currentCar, 0.4)) { damageCar(currentCar, _dmg); collisionSfx('scrape'); if (currentCar && !currentCar.exploded) spawnBurst(currentCar.x, currentCar.z, 0xffaa33, 8); } }
     // 【fix650】撞击可能在本帧把车打爆并清掉 currentCar；后续车辆/残骸碰撞不能再解引用 null。
@@ -38898,7 +38902,7 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
     ];
     const SEMI = [0, 2, 4, 5, 7, 9, 11];          // 大调音阶：do re mi fa sol la si
     const NAMES = ['do', 're', 'mi', 'fa', 'sol', 'la', 'si'];
-    const bins = { stone: [], wood: [], lacq: [], bronze: [], gold: [], jade: [] };
+    const bins = { stone: [], wood: [], lacq: [], bronze: [], gold: [], jade: [], plaque: [] };  // 【fix670】plaque=匾额蓝底
     const put = (arr, geo, x, y, z, sx, sy, sz) => {
       const g = prepGeo(geo);
       const m = new THREE.Matrix4();
@@ -38935,9 +38939,9 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
         put(bins.gold, new THREE.SphereGeometry(0.10, 6, 5), ex, GY + T.beamY + 0.10, CZ - 0.45);
       }
     }
-    // 中央匾额（金框朱漆面）
+    // 中央匾额（金框 + 蓝底；【fix670】黄字另用 CanvasTexture 贴在蓝底正面）
     put(bins.gold, new THREE.BoxGeometry(3.6, 1.05, 0.16), CX, GY + 11.05, CZ + 0.40);
-    put(bins.lacq, new THREE.BoxGeometry(3.25, 0.72, 0.20), CX, GY + 11.05, CZ + 0.45);
+    put(bins.plaque, new THREE.BoxGeometry(3.25, 0.72, 0.20), CX, GY + 11.05, CZ + 0.45);
     // 21 口甬钟
     const bells = [];
     const bellBoxes = [];
@@ -38992,7 +38996,31 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
     const mBronze = mk(bins.bronze, new THREE.MeshLambertMaterial({ color: 0xa9944f, side: THREE.DoubleSide }), 'bianzhong-bell');
     const mGold = mk(bins.gold, new THREE.MeshLambertMaterial({ color: 0xd9b44a, side: THREE.DoubleSide }), 'bianzhong-gold');
     const mJade = mk(bins.jade, new THREE.MeshLambertMaterial({ color: 0x4f8f6e }), 'bianzhong-beast');
-    window.__bianzhong = { x: CX, z: CZ, bells: bells, bellBoxes: bellBoxes, meshes: [mStone, mWood, mLacq, mBronze, mGold, mJade], struck: 0 };
+    // 【fix670】匾额蓝底：单独一块 MeshBasicMaterial 固定蓝，昼夜不变色、不闪烁
+    const mPlaque = mk(bins.plaque, new THREE.MeshBasicMaterial({ color: 0x123f8c, side: THREE.DoubleSide }), 'bianzhong-plaque');
+    window.__bianzhong = { x: CX, z: CZ, bells: bells, bellBoxes: bellBoxes, meshes: [mStone, mWood, mLacq, mBronze, mGold, mJade, mPlaque], struck: 0 };
+    // 【fix670·2026-12-14·用户："这上面用蓝底黄字写春秋编钟"】
+    // 匾额正面贴一张 CanvasTexture（蓝底金黄四字），Plane 略微前移避免与蓝底共面 z-fighting。
+    try {
+      const _pcv = document.createElement('canvas');
+      _pcv.width = 512; _pcv.height = 128;
+      const _pg = _pcv.getContext('2d');
+      _pg.fillStyle = '#123f8c'; _pg.fillRect(0, 0, 512, 128);
+      _pg.strokeStyle = '#e8c860'; _pg.lineWidth = 6; _pg.strokeRect(8, 8, 496, 112);
+      _pg.font = 'bold 74px "Microsoft YaHei",sans-serif';
+      _pg.textAlign = 'center'; _pg.textBaseline = 'middle';
+      _pg.fillStyle = '#ffe14d'; _pg.shadowColor = 'rgba(255,225,77,0.55)'; _pg.shadowBlur = 10;
+      _pg.fillText('春秋编钟', 256, 66);
+      const _ptex = new THREE.CanvasTexture(_pcv);
+      _ptex.minFilter = THREE.LinearFilter;
+      const _pmsg = new THREE.Mesh(new THREE.PlaneGeometry(3.08, 0.68),
+        new THREE.MeshBasicMaterial({ map: _ptex, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+      _pmsg.position.set(CX, GY + 11.05, CZ + 0.565);
+      _pmsg.renderOrder = 4;
+      scene.add(_pmsg);
+      registerDynamicObject(_pmsg);
+      window.__bianzhong.plaqueText = _pmsg;
+    } catch (e) { window.__bzPlaqueErr = String(e); }
 
     // 【fix667·2026-12-14·用户："给编钟上面放2个蜡烛装饰美观，夜晚来临的时候照明这一块地方"】
     // 钟架顶梁两端各一支青铜烛台：蜡身(自发光暖色) + 三层火苗 + 地面光斑；
@@ -39120,6 +39148,62 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
   window.__bianzhong.rayStrike = bianzhongRayStrike;
   // 【fix665】调试钩子：无头浏览器里直接敲某口钟，验证音高/成就链路
   window.__bianzhongStrike = function (i) { bianzhongStrike(i, null); return window.__bianzhong ? window.__bianzhong.struck : -1; };
+
+  // 【fix670·2026-12-14·用户："当有车撞在上面的时候，相应的部位要响声音"】
+  // 车身（圆 r）与钟体命中盒/钟架碰撞盒做 2D 重叠检测：撞哪口钟就响哪个音（复用 bianzhongStrike
+  // 的 bzIdx → 音高链路），撞柱/梁/石台给一记低沉金属撞击声。带 0.32s 冷却，避免贴着钟每帧狂响。
+  // 挂在 window 上，供全局的车辆驾驶循环每帧调用（本函数定义在 IIFE 内，全局拿不到函数名）。
+  const _bzCarCd = 0.32;
+  let _bzCarLast = 0;
+  let _bzFrameHit = 0;   // 供 CDP 验证读取：本帧是否命中（按部位写入钟号/架号）
+  window.__bianzhongCarImpact = function (px, pz, feetY, radius) {
+    const BZ = window.__bianzhong;
+    if (!BZ || !BZ.bellBoxes || !BZ.collisionBoxes) return null;
+    const r = Math.max(0.8, radius || 1.6);
+    const y = (typeof feetY === 'number') ? feetY : 0;
+    _bzFrameHit = null;
+    // 1) 钟体：优先按 bzIdx 响对应音（钟体盒的 minY/top 决定高度，跳起来从钟上方掠过不触发）
+    let bestIdx = -1, bestD = 1e9;
+    for (const b of BZ.bellBoxes) {
+      if (y > b.top + 2.2 || y + 2.2 < b.minY) continue;
+      const cx = Math.max(b.minX, Math.min(px, b.maxX));
+      const cz = Math.max(b.minZ, Math.min(pz, b.maxZ));
+      const d = Math.hypot(px - cx, pz - cz);
+      if (d <= r && d < bestD) { bestD = d; bestIdx = b.bzIdx; }
+    }
+    if (bestIdx >= 0) {
+      const now = performance.now();
+      if (now - _bzCarLast >= _bzCarCd * 1000) {
+        _bzCarLast = now;
+        bianzhongStrike(bestIdx, y);
+        _bzFrameHit = { part: 'bell', idx: bestIdx, note: (BZ.bells[bestIdx] && BZ.bells[bestIdx].note) || '' };
+      }
+      return _bzFrameHit;
+    }
+    // 2) 钟架（石台/立柱/横梁）：低沉 metallic 撞击，不敲响具体音符
+    for (const b of BZ.collisionBoxes) {
+      if (y > b.top + 1.2 || y + 2.6 < (b.minY || 0)) continue;
+      const cx = Math.max(b.minX, Math.min(px, b.maxX));
+      const cz = Math.max(b.minZ, Math.min(pz, b.maxZ));
+      const d = Math.hypot(px - cx, pz - cz);
+      if (d <= r) {
+        const now = performance.now();
+        if (now - _bzCarLast >= _bzCarCd * 1000) {
+          _bzCarLast = now;
+          try {
+            sfxGain = 0.9;
+            beep(96, 0.42, 'triangle', 0.10, 62);
+            beep(158, 0.22, 'square', 0.045);
+            noiseBurst(0.06, 0.05);
+          } catch (e) {}
+          _bzFrameHit = { part: 'frame' };
+        }
+        return _bzFrameHit;
+      }
+    }
+    return null;
+  };
+  window.__bzCarHitInfo = function () { return _bzFrameHit; };
 
   // 【fix665】给"不查建筑"的弹道补一次编钟判定。
   // 万花筒（奇袭万花筒）走 inv588MagicHitScan，只扫人/车/直升机，完全不碰 buildings ——
@@ -40615,11 +40699,15 @@ function tick() {
       }
       // 【fix534】走近光柱（5 米内）就算"触发过"：变绿 + 名字牌显示已收集。
       // 放在自动弹百科之前，保证玩家第一次走进去的那一帧就变色。
+      // 【fix670·2026-12-14·用户："玩家发现编钟后，就永久取消这个走近编钟光柱的提示"】
+      // 先算"是否已发现编钟"（收集标记），再走收集/弹窗：第一次发现仍能看到百科，
+      // 之后再走近就不再自动弹窗、也不显示黄色提示条。光柱本体保留，建筑图鉴列表手动点开不受影响。
+      const _bzMuted = !!(best && best.name === '春秋编钟' && folkIsCollected('春秋编钟'));
       if (best && bd < 5.0) folkCollectSpot(best);
       if (open && bd > 10.5 && performance.now() > (window.__wikiKeep || 0)) { if (panel) panel.style.display = 'none'; open = false; window.__wikiCd = performance.now() + 2500; }
-      if (!open && bd < 5.0 && best && performance.now() > (window.__wikiCd || 0)) { cur = byName[best.name] || null; if (cur) { show(cur); return; } }
+      if (!_bzMuted && !open && bd < 5.0 && best && performance.now() > (window.__wikiCd || 0)) { cur = byName[best.name] || null; if (cur) { show(cur); return; } }
       if (open) { btn.style.display = 'none'; return; }
-      cur = (bd < 30 && best) ? (byName[best.name] || null) : null;
+      cur = (!_bzMuted && bd < 30 && best) ? (byName[best.name] || null) : null;
       if (cur) {
         const lbl = '🔍 走进光柱查看 · ' + cur.name;
         if (window.__folkLbl !== lbl) { window.__folkLbl = lbl; btn.textContent = lbl; }
