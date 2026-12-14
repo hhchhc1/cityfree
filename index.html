@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261214-fix671-bzrelocate-sniper-scope">
+<meta name="cf-build" content="20261214-fix672-bzhint-keep-explain">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -40740,14 +40740,17 @@ function tick() {
       }
       // 【fix534】走近光柱（5 米内）就算"触发过"：变绿 + 名字牌显示已收集。
       // 放在自动弹百科之前，保证玩家第一次走进去的那一帧就变色。
-      // 【fix670·2026-12-14·用户："玩家发现编钟后，就永久取消这个走近编钟光柱的提示"】
-      // 先算"是否已发现编钟"（收集标记），再走收集/弹窗：第一次发现仍能看到百科，
-      // 之后再走近就不再自动弹窗、也不显示黄色提示条。光柱本体保留，建筑图鉴列表手动点开不受影响。
+      // 【fix670/672·2026-12-14·用户："玩家发现编钟后取消走近提示""走进光柱需要有那个解释，
+      //   只是不需要在下面显示那个提示了"】
+      // 澄清：走近光柱仍要自动弹百科解释（原行为保留）；只屏蔽屏幕下方那条黄色提示
+      //   "🔍 走进光柱查看 · 春秋编钟"。光柱本体、建筑图鉴列表手动点开都不受影响。
       const _bzMuted = !!(best && best.name === '春秋编钟' && folkIsCollected('春秋编钟'));
       if (best && bd < 5.0) folkCollectSpot(best);
       if (open && bd > 10.5 && performance.now() > (window.__wikiKeep || 0)) { if (panel) panel.style.display = 'none'; open = false; window.__wikiCd = performance.now() + 2500; }
-      if (!_bzMuted && !open && bd < 5.0 && best && performance.now() > (window.__wikiCd || 0)) { cur = byName[best.name] || null; if (cur) { show(cur); return; } }
+      // 【fix672】走近 5m 自动弹百科：所有光柱照常弹出，编钟不再被屏蔽（解释要保留）
+      if (!open && bd < 5.0 && best && performance.now() > (window.__wikiCd || 0)) { cur = byName[best.name] || null; if (cur) { show(cur); return; } }
       if (open) { btn.style.display = 'none'; return; }
+      // 【fix672】只有下方黄色提示条对"已发现的编钟"永久隐藏
       cur = (!_bzMuted && bd < 30 && best) ? (byName[best.name] || null) : null;
       if (cur) {
         const lbl = '🔍 走进光柱查看 · ' + cur.name;
