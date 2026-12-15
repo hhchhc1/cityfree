@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261214-fix673-scope-dir-sens">
+<meta name="cf-build" content="20261214-fix674-scope-hide-heli-roof">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -19941,6 +19941,8 @@ function setScoping(on) {
   } catch (e) {}
   const ov = document.getElementById('scopeOverlay');
   if (ov) { ov.style.display = on ? 'block' : 'none'; if (on) { ov.style.setProperty('--sx', '0px'); ov.style.setProperty('--sy', '0px'); } }
+  // 【fix674】开镜隐藏绿色准星（用户："不要出现鼠标"），只保留镜内红色十字；收镜立即恢复
+  try { if (crosshairEl) crosshairEl.style.display = on ? 'none' : ((state === 'walk' || isHeli || isTank) ? 'block' : 'none'); } catch (e2) {}
   if (on) setHint('瞄准中：2 倍放大 · 时间 0.5 倍 · 移动鼠标转视角射击 · 再点一次「瞄准」退出');
   else setHint('已收镜');
 }
@@ -20127,7 +20129,7 @@ function applyAimDrag(dx, dy) {
     // 灵敏度：降到 0.35（原 0.62 在 2 倍放大后太飘）。
     if (window.__cfScopeLock) {
       const _SV = 0.35;
-      camYaw += dx * LOOK_SENS * lookSensMul() * _SV;
+      camYaw -= dx * LOOK_SENS * lookSensMul() * _SV;
       camPitch = THREE.MathUtils.clamp(camPitch + dy * LOOK_SENS * lookSensMul() * _SV, -0.7, 1.2);
       return;
     }
@@ -20277,7 +20279,7 @@ addEventListener('touchmove', e => {
         // 【fix673】开镜滑屏转视角：方向改加号（原来减号左右反）、灵敏度 0.35（原满值在 2 倍放大后太飘）
         if (window.__cfScopeLock) {
           const _SV = 0.35;
-          camYaw += (t.clientX - lookLX) * LOOK_SENS * lookSensMul() * _SV;
+          camYaw -= (t.clientX - lookLX) * LOOK_SENS * lookSensMul() * _SV;
           camPitch = Math.max(-0.7, Math.min(1.2, camPitch + (t.clientY - lookLY) * LOOK_SENS * lookSensMul() * _SV));
         } else {
           camYaw -= (t.clientX - lookLX) * LOOK_SENS * lookSensMul();          // 左右滑动：水平转视角
@@ -21139,7 +21141,36 @@ function tryToggle() {
     clearPlayerBikeRider();   // 【fix509】二轮车独立骑手随下车一起移除，恢复主角本体显示
     // 直升机/坦克下车：放下到地面
     if (currentCar && (currentCar.isHelicopter || currentCar.isTank)) {
-      person.position.set(currentCar.x - Math.cos(currentCar.angle) * 3, terrainHeight(currentCar.x, currentCar.z) + 1, currentCar.z - Math.sin(currentCar.angle) * 3);
+      // 【fix674·2026-12-15·用户："直升机停在楼顶，玩家离开驾驶后又穿模掉下去了"】
+      // 根因：这里固定用 terrainHeight()+1（地面高度），停在楼顶时人直接被放到楼底，
+      // 下一帧楼体碰撞/落地判定对不上 → 穿模坠落。改为在机体四周找"和机体同一层"的落点：
+      // 用 platformTopAt(x,z,机体高度) 取楼顶/台基/地面支撑面，优先选和机体同层的（楼顶）位置。
+      const _vx = currentCar.x, _vz = currentCar.z, _va = currentCar.angle || 0;
+      const _vY = (currentCar.group && currentCar.group.position) ? currentCar.group.position.y : 0;
+      const _hDrop = currentCar.isHelicopter ? 1.8 : 0;   // 直升机 group 挂在 absY+1.8
+      const _supportAt = function (cx, cz) {
+        let sy = terrainHeight(cx, cz);
+        try { const p = platformTopAt(cx, cz, _vY + 0.6); if (p > sy) sy = p; } catch (e) {}
+        try { const g = personGroundY(cx, cz); if (g > sy) sy = g; } catch (e) {}
+        return sy;
+      };
+      const _vLvl = _supportAt(_vx, _vz);
+      const _floor = Math.max(_vLvl, _vY - _hDrop);
+      const _offs = [
+        [-Math.cos(_va) * 3, -Math.sin(_va) * 3],
+        [-Math.sin(_va) * 2.8, Math.cos(_va) * 2.8],
+        [Math.sin(_va) * 2.8, -Math.cos(_va) * 2.8],
+        [Math.cos(_va) * 2.8, Math.sin(_va) * 2.8],
+        [0, 0]
+      ];
+      let _ex = _vx, _ez = _vz, _ey = _floor;
+      for (let _i = 0; _i < _offs.length; _i++) {
+        const _cx = _vx + _offs[_i][0], _cz = _vz + _offs[_i][1];
+        const _sy = _supportAt(_cx, _cz);
+        if (Math.abs(_sy - _floor) <= 1.2) { _ex = _cx; _ez = _cz; _ey = _sy; break; }
+      }
+      person.position.set(_ex, _ey + 0.06, _ez);
+      onGround = true; falling = false; vy = 0;   // 清掉残余坠落状态，站定在楼顶/地面
     } else {
       if (currentCar && currentCar.radius >= 1.2) currentCar.doorT = 0.7;
       const fx = Math.sin(currentCar.angle), fz = Math.cos(currentCar.angle);
@@ -30099,7 +30130,7 @@ addEventListener('mousemove', e => {
     aimCurX = 0; aimCurY = 0;
     try {
       // 【fix673】开镜灵敏度降到 0.35（2 倍放大后原满值太飘），方向与手机拖动统一（往右→视角往右）
-      camYaw += (e.movementX || 0) * LOOK_SENS * lookSensMul() * 0.35;
+      camYaw -= (e.movementX || 0) * LOOK_SENS * lookSensMul() * 0.35;
       camPitch = THREE.MathUtils.clamp(camPitch + (e.movementY || 0) * LOOK_SENS * lookSensMul() * 0.35, -0.7, 1.2);
     } catch (e2) {}
     return;
@@ -34284,7 +34315,7 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     hudDisplay(sprintEl, 'sprintDisplay', state === 'walk' ? 'block' : 'none');
     // 准星：步行、开坦克、开直升机都要有（用来瞄准攻击敌人）。
     // 手机端准星固定在屏幕中心，正好等于载具的射击方向（车头/机头朝向），两者天然对齐。
-    hudDisplay(crosshairEl, 'crosshairDisplay', (state === 'walk' || isHeli || isTank) ? 'block' : 'none');
+    hudDisplay(crosshairEl, 'crosshairDisplay', ((state === 'walk' || isHeli || isTank) && !window.__cfScopeLock) ? 'block' : 'none');  // 【fix674】开镜隐藏绿色准星，只留红色十字
     // 狙击镜：只有"步行 + 拿着狙击枪"时才出现「瞄准」按钮；切枪/上车时自动收镜（兜底）
     // 上车后把"拖动瞄准"的偏移归零，免得下车时枪口还歪着（2026-10-13）
     if (state !== 'walk' && (walkAimYaw || walkAimPitch)) resetWalkAim();
