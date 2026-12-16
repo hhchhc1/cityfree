@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix684-gate-clear">
+<meta name="cf-build" content="20261216-fix685-gate-keepout">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -36734,6 +36734,18 @@ wtex.center.set(0.5, 0.5); wtex.rotation = 0;   // 【fix175】流向再转 90 �
           if (now - _gateHintT > 6000 && Math.hypot(person.position.x - wallX, person.position.z - GATE_Z) < 16) {
             _gateHintT = now;
             setHint('🌙 城门夜间关闭，天亮后自动开启');
+          }
+        }
+      } catch (e) {}
+      // 【fix685】门口清场：非玩家正驾驶的载具不许停在门洞/引道里（含被开到城门口的州署观光车）
+      try {
+        for (const arr of [cars, traffic, policeCars]) for (const c of arr) {
+          if (!c || c.exploded || c === currentCar) continue;
+          if (c.x > 1640 && c.x < 1690 && Math.abs(c.z - GATE_Z) < 12 && Math.abs(c.speed || 0) < 1) {
+            if (c.isTourBus) { c.x = 2025; c.z = -112; }   // 任务车回州署门口
+            else { c.x = 1712; c.z = GATE_Z - 26; }        // 其它车挪到门外侧空地
+            c.speed = 0;
+            if (c.group) { c.group.position.x = c.x; c.group.position.z = c.z; }
           }
         }
       } catch (e) {}
