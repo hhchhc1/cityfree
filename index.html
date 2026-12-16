@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix679-pierce-falloff">
+<meta name="cf-build" content="20261216-fix681-gate-inspect">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -14091,7 +14091,8 @@ const player = {
 let walkPhase = 0, punchAnim = 0, punchHand = 0, kickAnim = 0;   // punchHand: 0右拳 1左拳（拳击交替），kickAnim: 踢飞用腿
 // 【fix678·2026-12-16·用户："再给电脑版的加一个检视动作，按 Y 即可检视手中的武器，参考无畏契约游戏的检视动作，手机版无须改变"】
 // 武器检视：PC 按 Y 播放约 2.4 秒的检视动作（抬起武器 → 侧转/翻转展示 → 收回），
-// 只在步行站立时生效；移动、开火、换弹、切枪、上车、死亡镜头都会立刻打断。手机端不响应、不加按钮。
+// 【fix681】走路中也能检视（第一人称枪口改为朝左、摆臂压住避免晃）；开火、换弹、切枪、
+// 上车、死亡镜头仍会立刻打断。手机端不响应、不加按钮。
 var inspectT = 0;            // 已播放时间（秒）；0 = 未在检视
 var inspectDur = 2.4;        // 检视总时长（参考无畏契约约 2.4s）
 var inspectKey = null;       // 正在检视的武器 key
@@ -32157,6 +32158,7 @@ function updateDayNight(dt) {
   moon.material.opacity = nightF;
   moon.visible = nightF > 0.02;
   updateTowerGlow(nightF);      // 【fix117】新城区塔楼夜里点亮
+  try { if (window.__cityGate && window.__cityGate.update) window.__cityGate.update(dt); } catch (e) {}   // 【fix680】城门昼开夜合
   // 【2026-10-20·fix29 手机 CPU】灯光类更新降频到每 2 帧：
   // updateStreetLights 每帧要遍历全城 110 盏灯还要排序，updateHeadlights 每帧要收集候选车再排序。
   // 灯光亮度/位置的 1 帧之差肉眼根本看不出来，纯白花的 CPU 在手机上就是掉帧。
@@ -33341,10 +33343,10 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
       }
       if (punchAnim > 0) punchAnim = Math.max(0, punchAnim - dt * 5);
       if (kickAnim > 0) kickAnim = Math.max(0, kickAnim - dt * 4.5);
-      // 【fix678】武器检视计时：移动/开火/换弹/切枪/死亡镜头立即打断，播满 inspectDur 自动收回
+      // 【fix681】武器检视计时：走路时也能检视（不再因 moving 打断）；开火/换弹/切枪/死亡镜头仍立即打断
       if (inspectT > 0) {
         inspectT += dt;
-        if (inspectKey !== currentWeapon || moving || deathCam || punchAnim > 0.05 || kickAnim > 0.05 || isReloading(currentWeapon) || inspectT >= inspectDur) {
+        if (inspectKey !== currentWeapon || deathCam || punchAnim > 0.05 || kickAnim > 0.05 || isReloading(currentWeapon) || inspectT >= inspectDur) {
           cancelInspect();
         }
       }
@@ -34299,10 +34301,11 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
       }
     }
     if (fpViewWeapon) {
-      // 【fix678】检视时绕自身轴翻转露出侧面并缓慢摆动；平时保持原握持角度
+      // 【fix681】检视时枪口转向左侧（本地 +Z 是枪口，Y 角从 π-0.32 往 π+ 方向转），
+      // 同时绕自身轴翻转露出侧面并缓慢摆动；平时保持原握持角度不变。
       fpViewWeapon.rotation.set(
         -0.10 - 0.22 * _ie + _isp * 0.10 * _ie,
-        Math.PI - 0.32 - 1.10 * _ie + _isp * 0.34 * _ie,
+        Math.PI - 0.32 + 1.30 * _ie + _isp * 0.34 * _ie,
         -0.06 + 0.92 * _ie + _isp * 0.24 * _ie
       );
     }
@@ -34311,7 +34314,8 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     // 步行时恒为 0，所以下面的摆动永远走"待机"分支，胳膊像僵尸一样僵住。
     // walkPhase 只在步行移动时递增、停下立刻归零，正好当步频时钟用。
     const moving = walkPhase > 0.0001;
-    const stepR = moving ? Math.sin(walkPhase) : 0;
+    // 【fix681】走路检视时压住摆臂，枪口才不会跟着脚步左右晃（第三人称动画完全不动）
+    const stepR = moving ? Math.sin(walkPhase) * (1 - _ie) : 0;
     const stepL = -stepR;                       // 左右反相，一前一后交替
     const bob = moving ? Math.sin(walkPhase * 2) * 0.018 : Math.sin(t * 1.6) * 0.003;
     const sw = (typeof punchAnim === 'number') ? punchAnim : 0;
@@ -35950,6 +35954,16 @@ function linhaiHeight(x, z) {
     const _wb2 = window.__woodBridge;
     if (x > _wb2.x0 && x < _wb2.x1 && Math.abs(z - _wb2.z) < _wb2.hw) return _wb2.y;
   }
+  // 【fix680·2026-12-16·用户："在城墙这块开一个城门吧，车子可以直接开进去的，但是只有白天开，晚上就要关起来"】
+  // 城门引坡（与城门的石砌楔形引坡顶面完全一致，宽度同门洞 z=-120 ± 4m）：
+  //   东端 x1648→1664：木栈桥桥面 2.9 一路降到城内地面 0（从城门洞里穿过去）；
+  //   西端 x1476→1492：西岸地面 0 升到木栈桥桥面 2.9。
+  // ⚠️ 用 window.__cityGateRamps 门闩：静态地面网格在建城之前就采样过高度了，
+  //    当时门闩未开 → 地面网格保持平整，只有游戏运行期的人/车查询才走坡道。
+  if (window.__cityGateRamps && Math.abs(z + 120) < 4.0) {
+    if (x >= 1648 && x < 1664) return 2.9 * (1664 - x) / 16;
+    if (x >= 1476 && x <= 1492) return 2.9 * (x - 1476) / 16;
+  }
   // 【fix93】石桥桥面**优先**判断！桥横跨河道，而下面第 3 行对河道是直接 return -2.6 的 ——
   // 所以桥必须放在它**之前**，否则玩家一上桥就被按回河床。
   // 这一处同时修掉了两个症状：
@@ -36420,24 +36434,34 @@ wtex.center.set(0.5, 0.5); wtex.rotation = 0;   // 【fix175】流向再转 90 �
   const jadeM = new THREE.MeshLambertMaterial({ color: 0x6b7d5a });
   // 城墙：沿河一侧的长墙 + 箭垛 + 石砌台基
   const wallX = LH.ancX0 + 6;
+  // 【fix680】城门：开在西城墙 z=-120，正对护城河木栈桥东端（桥面 x1492~1648 / z=-120 / 高 2.9）。
+  // 门洞净宽 8m（z -124~-116）、拱顶 8.2m；城台沿墙方向宽 28m（GATE_Z ± 14）、进深 11.2m、高 10.4m。
+  const GATE_Z = -120, GATE_HALF = 4.0, GATE_DZ = 14, GATE_BASE_H = 10.4;
   // 【fix166】用户："城墙到这里就戛然而止了，要绕到苏州园林那边"。
   // 原来主墙只有 ZLEN-60 长、到 z≈-115 就断掉，断口悬在半空。现在往南延伸到 z=150，
   // 把苏州园林那一整片也围进来。
   // 【fix410】北墙原来正好横穿衙署（z≈-730），把整座衙署切成两半。
   // 把城墙北端整体外移到 z=-886，衙署(北至-844)就完整落在城墙之内、不再被墙切开。
   const _WZ0 = Math.min(ZC - ZLEN / 2 + 30, -886), _WZ1 = 300;   // 【fix210】用户：城墙原来在 z=150 把园林切在外面，延到 300 把园林围进来
-  const cw = new THREE.Mesh(new THREE.BoxGeometry(7, 8.5, _WZ1 - _WZ0), wallM);
-  cw.position.set(wallX, 4.25, (_WZ0 + _WZ1) / 2); add(cw);
+  // 【fix680】长墙在城台段（GATE_Z ± GATE_DZ）断开，让出城门位置；两段各按长度重算砖纹 repeat，砖块大小不变
+  for (const _sg of [[_WZ0, GATE_Z - GATE_DZ], [GATE_Z + GATE_DZ, _WZ1]]) {
+    const _len = _sg[1] - _sg[0];
+    if (_len <= 0.1) continue;
+    const _wseg = new THREE.Mesh(new THREE.BoxGeometry(7, 8.5, _len), _brickMat(172 * _len / (_WZ1 - _WZ0), 7.1));
+    _wseg.position.set(wallX, 4.25, (_sg[0] + _sg[1]) / 2); add(_wseg);
+  }
   // 【fix94】城墙碰撞盒必须**在城门处留门洞**！原来是一整条连续碰撞（minZ→maxZ），
   // 把 3 座城门也一起堵死了 —— 用户：『那边的古建筑怎么还是勾不过去啊？那个城墙
   // 给我挡住了，我也进不去，钩爪上过去就直接吸附到底下的城墙那儿了』。
   // 城门在 Z0+120 / ZC / Z1-120 三处（见下面 buildGateTower 的调用），每处留 30m 门洞。
   {
     const _zA = _WZ0, _zB = _WZ1;
-    const _gates = [Z0 + 120, ZC, Z1 - 120].sort((a, b) => a - b);
+    // 【fix680】新增第 4 个缺口 = 通车城门（z=GATE_Z，半宽 GATE_HALF）；原来 3 座城楼仍各留 15m
+    const _gates = [[Z0 + 120, 15], [ZC, 15], [Z1 - 120, 15], [GATE_Z, GATE_HALF]].sort((a, b) => a[0] - b[0]);
     let _cur = _zA;
-    for (const _gz of _gates) {
-      const _a = Math.max(_zA, _gz - 15), _b = Math.min(_zB, _gz + 15);
+    for (const _g of _gates) {
+      const _gz = _g[0], _gh = _g[1];
+      const _a = Math.max(_zA, _gz - _gh), _b = Math.min(_zB, _gz + _gh);
       if (_b <= _cur) continue;
       if (_a > _cur) LH_BLD.push({ minX: wallX - 3.5, maxX: wallX + 3.5, minZ: _cur, maxZ: _a, minY: 0, top: 8.5 });
       _cur = _b;
@@ -36463,8 +36487,251 @@ wtex.center.set(0.5, 0.5); wtex.rotation = 0;   // 【fix175】流向再转 90 �
     pv.userData.lodShared = true;
     add(pv);
   }
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.5, 1.4, (_WZ1 - _WZ0) - 4), stoneM);
-  plinth.position.set(wallX, 0.7, (_WZ0 + _WZ1) / 2); add(plinth);
+  // 【fix680】台基同样在城台段断开
+  for (const _sg of [[_WZ0 + 2, GATE_Z - GATE_DZ], [GATE_Z + GATE_DZ, _WZ1 - 2]]) {
+    const _len = _sg[1] - _sg[0];
+    if (_len <= 0.1) continue;
+    const pl = new THREE.Mesh(new THREE.BoxGeometry(9.5, 1.4, _len), stoneM);
+    pl.position.set(wallX, 0.7, (_sg[0] + _sg[1]) / 2); add(pl);
+  }
+  // ============================================================
+  // 【fix680·2026-12-16·用户："在城墙这块开一个城门吧，车子可以直接开进去的，但是只有白天开，晚上就要关起来"】
+  // 参考用户给的城门楼照片：青砖城台 + 三孔拱门（中间大拱通车、两侧小拱装饰）+ 城台顶二层飞檐门楼 + 红灯笼 + 匾额。
+  // 白天两扇朱红木门向城内推开、门洞畅通可通车；夜里合拢并恢复碰撞盒（人/车/子弹都过不去）。
+  // ============================================================
+  {
+    const gx0 = wallX - 5.6, gx1 = wallX + 5.6;   // 城台进深 11.2m（城墙 7m 厚，前后各凸出 2.1m）
+    const gateG = new THREE.Group(); add(gateG);
+    // ---- ① 城台：带拱形门洞的青砖挤出体（真实贯穿门洞，不是贴图假洞）----
+    const gsh = new THREE.Shape();
+    gsh.moveTo(-GATE_DZ, 0);
+    gsh.lineTo(-GATE_HALF, 0);
+    gsh.lineTo(-GATE_HALF, 4.2);
+    gsh.absarc(0, 4.2, GATE_HALF, Math.PI, 0, true);
+    gsh.lineTo(GATE_HALF, 0);
+    gsh.lineTo(GATE_DZ, 0);
+    gsh.lineTo(GATE_DZ, GATE_BASE_H);
+    gsh.lineTo(-GATE_DZ, GATE_BASE_H);
+    gsh.closePath();
+    const gtex = brickTexture().clone(); gtex.needsUpdate = true;
+    gtex.wrapS = gtex.wrapT = THREE.RepeatWrapping;
+    gtex.repeat.set(1 / 3.6, 1 / 1.2);
+    const gmat = new THREE.MeshLambertMaterial({ map: gtex });
+    const gbase = new THREE.Mesh(new THREE.ExtrudeGeometry(gsh, { depth: gx1 - gx0, bevelEnabled: false, curveSegments: 16 }), gmat);
+    gbase.rotation.y = Math.PI / 2;   // 形状 (sx,sy) 挤出方向 → 世界 x，sx → 世界 -z
+    gbase.position.set(gx0, 0, GATE_Z);
+    gateG.add(gbase);
+    // 两侧墩台石基（不挡门洞）
+    const sideLen = GATE_DZ - GATE_HALF - 0.4;
+    for (const _s of [-1, 1]) {
+      const pb = new THREE.Mesh(new THREE.BoxGeometry(11.8, 1.3, sideLen), stoneM);
+      pb.position.set(wallX, 0.65, GATE_Z + _s * (GATE_HALF + 0.2 + sideLen / 2));
+      gateG.add(pb);
+    }
+    // ---- ② 拱券石圈（东西两面各一道，包住中央门洞）----
+    const ringM = new THREE.MeshLambertMaterial({ color: 0xb8b2a3 });
+    for (const _fx of [gx0 - 0.05, gx1 + 0.05]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(GATE_HALF + 0.12, 0.34, 8, 28, Math.PI), ringM);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(_fx, 4.2, GATE_Z);
+      gateG.add(ring);
+      for (const _s of [-1, 1]) {
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.34, 4.2, 0.68), ringM);
+        jamb.position.set(_fx, 2.1, GATE_Z + _s * (GATE_HALF + 0.12));
+        gateG.add(jamb);
+      }
+    }
+    // ---- ③ 两侧装饰性小拱券（仿参考图三孔城门）----
+    const nicheM = new THREE.MeshBasicMaterial({ color: 0x14161a });
+    const sideArchShape = new THREE.Shape();
+    sideArchShape.moveTo(-1.3, 0); sideArchShape.lineTo(-1.3, 2.4);
+    sideArchShape.absarc(0, 2.4, 1.3, Math.PI, 0, true);
+    sideArchShape.lineTo(1.3, 0); sideArchShape.closePath();
+    const sideArchGeo = new THREE.ShapeGeometry(sideArchShape, 12);
+    for (const _zc of [-9.3, 9.3]) for (const _west of [true, false]) {
+      const _fx = _west ? gx0 - 0.04 : gx1 + 0.04;
+      const _dir = _west ? -1 : 1;
+      const n = new THREE.Mesh(sideArchGeo, nicheM);
+      n.rotation.y = _west ? -Math.PI / 2 : Math.PI / 2;
+      n.position.set(_fx, 1.32, GATE_Z + _zc);
+      gateG.add(n);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.36, 0.2, 6, 18, Math.PI), ringM);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(_fx + _dir * 0.05, 3.72, GATE_Z + _zc);
+      gateG.add(ring);
+      for (const _s of [-1, 1]) {
+        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.4, 0.4), ringM);
+        jamb.position.set(_fx + _dir * 0.05, 2.52, GATE_Z + _zc + _s * 1.36);
+        gateG.add(jamb);
+      }
+    }
+    // ---- ④ 城台压顶石 + 垛口女墙 ----
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(11.9, 0.35, GATE_DZ * 2 + 0.6), stoneM);
+    cap.position.set(wallX, GATE_BASE_H + 0.17, GATE_Z);
+    gateG.add(cap);
+    const parM = _brickMat(8, 1.0);
+    for (const _sx of [gx0 + 0.4, gx1 - 0.4]) {
+      const par = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.1, GATE_DZ * 2 - 0.6), parM);
+      par.position.set(_sx, GATE_BASE_H + 0.35 + 0.55, GATE_Z);
+      gateG.add(par);
+      for (let k = -6; k <= 6; k++) {
+        const mr = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.72, 1.5), merlonM);
+        mr.position.set(_sx, GATE_BASE_H + 0.35 + 1.1 + 0.36, GATE_Z + k * 2.1);
+        gateG.add(mr);
+      }
+    }
+    // ---- ⑤ 城台顶二层飞檐门楼 + 匾额 + 红灯笼 ----
+    const towerY = GATE_BASE_H + 0.35;
+    const roofGeo = new THREE.ConeGeometry(1, 3.4, 4);
+    roofGeo.rotateY(Math.PI / 4);   // 四棱锥转成方底，再按 x/z 分别缩放贴合矩形屋檐
+    for (let L = 0; L < 2; L++) {
+      const ly = towerY + L * 6.4;
+      const bw = 19 - L * 3.4;   // 沿 z 宽
+      const bd = 9.4 - L * 2.2;  // 沿 x 深
+      const body = new THREE.Mesh(new THREE.BoxGeometry(bd - 2.6, 4.5, bw - 3.4), woodM);
+      body.position.set(wallX, ly + 2.25, GATE_Z);
+      gateG.add(body);
+      for (const cz2 of [-1, 1]) for (const cx2 of [-1, 1]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 4.8, 8), woodD);
+        col.position.set(wallX + cx2 * (bd - 2.6) / 2, ly + 2.4, GATE_Z + cz2 * (bw - 3.4) / 2);
+        gateG.add(col);
+      }
+      const eave = new THREE.Mesh(new THREE.BoxGeometry(bd + 2.2, 0.62, bw + 2.2), roofR);
+      eave.position.set(wallX, ly + 4.85, GATE_Z);
+      gateG.add(eave);
+      const roof = new THREE.Mesh(roofGeo, tileM);
+      roof.scale.set((bd + 2.4) * 0.72, 1, (bw + 2.4) * 0.72);
+      roof.position.set(wallX, ly + 6.9, GATE_Z);
+      gateG.add(roof);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.45, 2.4), roofR);
+        tip.position.set(wallX + sx * (bd / 2 + 1.0), ly + 5.3, GATE_Z + sz * (bw / 2 + 1.0));
+        tip.rotation.z = sx * 0.42; tip.rotation.x = -sz * 0.42;
+        gateG.add(tip);
+      }
+    }
+    // 匾额（东西两面各一块，蓝底金字"古 城 门"）
+    {
+      const pcv = document.createElement('canvas'); pcv.width = 512; pcv.height = 160;
+      const pc = pcv.getContext('2d');
+      pc.fillStyle = '#123f8c'; pc.fillRect(0, 0, 512, 160);
+      pc.strokeStyle = '#d9b25a'; pc.lineWidth = 10; pc.strokeRect(10, 10, 492, 140);
+      pc.fillStyle = '#ffe08a'; pc.font = 'bold 104px "Microsoft YaHei", SimHei, serif';
+      pc.textAlign = 'center'; pc.textBaseline = 'middle';
+      pc.fillText('古 城 门', 256, 86);
+      const ptex = new THREE.CanvasTexture(pcv);
+      const pmat = new THREE.MeshBasicMaterial({ map: ptex });
+      for (const _west of [true, false]) {
+        const pl = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.38), pmat);
+        pl.rotation.y = _west ? -Math.PI / 2 : Math.PI / 2;
+        pl.position.set(wallX + (_west ? -3.9 : 3.9), towerY + 3.55, GATE_Z);
+        gateG.add(pl);
+      }
+    }
+    // 红灯笼：东西两面各两串、每串两只
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (let k = 0; k < 2; k++) {
+      const ln = new THREE.Mesh(new THREE.SphereGeometry(0.52, 8, 8), lantM);
+      ln.scale.y = 0.82;
+      ln.position.set(wallX + sx * 4.9, towerY + 4.25 - k * 1.2, GATE_Z + sz * 5.2);
+      gateG.add(ln);
+    }
+    // ---- ⑥ 两扇朱红木门（铰链在门洞两侧，白天向城内 +X 推开，夜里合拢）----
+    const doorM = new THREE.MeshLambertMaterial({ color: 0x7c2a20 });
+    const bandM = new THREE.MeshLambertMaterial({ color: 0x2b2b2b });
+    const studM = new THREE.MeshBasicMaterial({ color: 0xd9b25a });
+    const makeGateLeaf = (pivotZ, dirZ) => {
+      const pv = new THREE.Group();
+      pv.position.set(wallX, 0, pivotZ);
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.32, 7.6, GATE_HALF - 0.06), doorM);
+      leaf.position.set(0, 3.9, dirZ * (GATE_HALF / 2 - 0.03));
+      pv.add(leaf);
+      for (const by of [1.9, 3.9, 5.9]) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, GATE_HALF - 0.06), bandM);
+        band.position.set(0, by, dirZ * (GATE_HALF / 2 - 0.03));
+        pv.add(band);
+      }
+      for (let r = 0; r < 3; r++) for (let c2 = 0; c2 < 2; c2++) {
+        const st = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 5), studM);
+        st.position.set(-0.19, 2.95 + r * 1.5, dirZ * (0.95 + c2 * 1.9));
+        pv.add(st);
+      }
+      gateG.add(pv);
+      return pv;
+    };
+    const gateLeafL = makeGateLeaf(GATE_Z - GATE_HALF, 1);
+    const gateLeafR = makeGateLeaf(GATE_Z + GATE_HALF, -1);
+    // 【fix680】门扇要随昼夜旋转开合：必须登记进动态排除表，否则后面的 batchStaticScene 会把门板
+    // 并进静态网格（原网格被隐藏，转 gateLeafL/R 完全没效果，门会永远关着/消失）。
+    try { dynamicExtras.push(gateLeafL, gateLeafR); } catch (e) {}
+    // ---- ⑦ 碰撞：城台两侧墩台 + 门洞过梁 + 门楼；门扇碰撞盒按开合动态开关 ----
+    LH_BLD.push({ minX: gx0, maxX: gx1, minZ: GATE_Z - GATE_DZ, maxZ: GATE_Z - GATE_HALF, minY: 0, top: GATE_BASE_H });
+    LH_BLD.push({ minX: gx0, maxX: gx1, minZ: GATE_Z + GATE_HALF, maxZ: GATE_Z + GATE_DZ, minY: 0, top: GATE_BASE_H });
+    LH_BLD.push({ minX: gx0, maxX: gx1, minZ: GATE_Z - GATE_HALF, maxZ: GATE_Z + GATE_HALF, minY: 8.2, top: GATE_BASE_H });
+    LH_BLD.push({ minX: wallX - 4.8, maxX: wallX + 4.8, minZ: GATE_Z - 9.6, maxZ: GATE_Z + 9.6, minY: GATE_BASE_H, top: GATE_BASE_H + 20 });
+    const gateDoorCol = { minX: wallX - 1.2, maxX: wallX + 1.2, minZ: GATE_Z - GATE_HALF, maxZ: GATE_Z + GATE_HALF, minY: 0, top: 8.5 };
+    LH_BLD.push(gateDoorCol);
+    // 引坡西端桥台：挡住西岸地面上的人/车从 x=1648 直接“瞬移”上 2.9m 高的桥面（桥上 y≥2.6 的人/车不受影响）
+    LH_BLD.push({ minX: 1644.4, maxX: 1648, minZ: GATE_Z - GATE_HALF, maxZ: GATE_Z + GATE_HALF, minY: 0, top: 2.9 });
+    // ---- ⑧ 石砌引坡（顶面与 linhaiHeight 的坡道高度完全一致）----
+    const rampMat = _brickMat(1 / 3.6, 1 / 1.2);
+    rampMat.color.setHex(0xd2cec2);
+    const mkRamp = (pts) => {
+      const sh = new THREE.Shape();
+      sh.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
+      sh.closePath();
+      const m = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 8, bevelEnabled: false }), rampMat);
+      m.position.set(0, 0, GATE_Z - 4);
+      gateG.add(m);
+    };
+    mkRamp([[1648, 0], [1648, 2.9], [1664, 0]]);          // 东引坡：桥面 2.9 → 城内地面 0
+    mkRamp([[1476, 0], [1492, 0], [1492, 2.9]]);          // 西引坡：西岸地面 0 → 桥面 2.9
+    window.__cityGateRamps = true;   // 开启 linhaiHeight 的坡道高度
+    // ---- ⑨ 昼开夜合逻辑（updateDayNight 每帧调 window.__cityGate.update）----
+    let gateOpenT = 0;
+    const gateIsDay = () => (worldTime >= 0.25 && worldTime < 0.75);
+    const gateDoorBlocked = () => {
+      const _in = (x, z) => x > gx0 - 2.5 && x < gx1 + 2.5 && Math.abs(z - GATE_Z) < GATE_HALF + 1.6;
+      try { if (person && _in(person.position.x, person.position.z)) return true; } catch (e) {}
+      try { if (typeof currentCar !== 'undefined' && currentCar && !currentCar.exploded && _in(currentCar.x, currentCar.z)) return true; } catch (e) {}
+      for (const arr of [cars, traffic, policeCars]) for (const c of arr) { if (c && !c.exploded && _in(c.x, c.z)) return true; }
+      return false;
+    };
+    const applyGateVisual = () => {
+      const e = gateOpenT * gateOpenT * (3 - 2 * gateOpenT);
+      gateLeafL.rotation.y = e * 1.62;
+      gateLeafR.rotation.y = -e * 1.62;
+      gateDoorCol.top = (gateOpenT > 0.7) ? -9999 : 8.5;   // 门基本推开才撤掉碰撞，免得车从门板里穿过去
+    };
+    let _gateHintT = 0;
+    const updateCityGate = (dt) => {
+      const day = gateIsDay();
+      // 【fix681】「门洞有人先不关」只在门还开着/正在关的时候生效；门一旦完全合上，
+      // 来车靠近绝不能把门重新顶开——否则夜里车照样能穿门而过（用户报的 bug）。
+      const blocked = gateOpenT > 0.05 ? gateDoorBlocked() : false;
+      let target = day ? 1 : 0;
+      if (!day && blocked) target = 1;   // 夜里门洞里还有人/车：先不关，等离开再合拢
+      const d = dt || 0.016;
+      const sp = 1 / 1.2;
+      if (gateOpenT < target) gateOpenT = Math.min(target, gateOpenT + sp * d);
+      else if (gateOpenT > target) gateOpenT = Math.max(target, gateOpenT - sp * d);
+      applyGateVisual();
+      try {
+        if (gateOpenT < 0.05 && !day) {
+          const now = performance.now();
+          if (now - _gateHintT > 6000 && Math.hypot(person.position.x - wallX, person.position.z - GATE_Z) < 16) {
+            _gateHintT = now;
+            setHint('🌙 城门夜间关闭，天亮后自动开启');
+          }
+        }
+      } catch (e) {}
+      const G = window.__cityGate;
+      if (G) { G.openT = gateOpenT; G.target = target; G.day = day; G.blocked = blocked; }
+    };
+    gateOpenT = gateIsDay() ? 1 : 0;
+    applyGateVisual();
+    window.__cityGate = { z: GATE_Z, half: GATE_HALF, wallX: wallX, gx0: gx0, gx1: gx1, openT: gateOpenT, target: gateOpenT, day: gateIsDay(), blocked: false, col: gateDoorCol, leaves: [gateLeafL, gateLeafR], update: updateCityGate };
+  }
   // ===== 【fix205】城墙火把：挂到城墙外侧、向外倾斜，照亮城外 =====
   (function addWallTorches() {
     const _cv = document.createElement('canvas'); _cv.width = _cv.height = 128;
@@ -36489,7 +36756,7 @@ wtex.center.set(0.5, 0.5); wtex.rotation = 0;   // 【fix175】流向再转 90 �
     const _woodM = new THREE.MeshLambertMaterial({ color: 0x4a3221 });
     const _ironM = new THREE.MeshLambertMaterial({ color: 0x2b2b2b });
     const _spots = [];   // [基准x, 基准z, 朝外法线x, 朝外法线z]
-    for (let z = _WZ0 + 16; z < _WZ1 - 8; z += 30) _spots.push([wallX - 3.6, z, -1, 0]);
+    for (let z = _WZ0 + 16; z < _WZ1 - 8; z += 30) { if (Math.abs(z - GATE_Z) > 17) _spots.push([wallX - 3.6, z, -1, 0]); }   // 【fix680】城台段不放火把
     for (let x = wallX + 16; x < 2162 - 8; x += 30) _spots.push([x, _WZ1 + 3.4, 0, 1]);
     for (let z = _WZ0 + 16; z < _WZ1 - 8; z += 30) _spots.push([2162 + 3.6, z, 1, 0]);
     for (let x = wallX + 16; x < 2162 - 8; x += 30) _spots.push([x, _WZ0 - 3.4, 0, -1]);
@@ -36564,6 +36831,7 @@ wtex.center.set(0.5, 0.5); wtex.rotation = 0;   // 【fix175】流向再转 90 �
     }
   }
   for (let z = _WZ0 + 8; z < _WZ1 - 8; z += 3.6) {                        // 箭垛
+    if (Math.abs(z - GATE_Z) < GATE_DZ + 1.2) continue;   // 【fix680】城台段不摆箭垛（城台自带垛口）
     const m = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 2.2), merlonM);
     m.position.set(wallX - 3.2, 9.2, z); add(m);
   }
