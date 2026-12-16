@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix678-inspect">
+<meta name="cf-build" content="20261216-fix679-pierce-falloff">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -18338,7 +18338,7 @@ const WEAPONS = {
   // 【2026-10-13】pierce: 子弹穿透（一发打穿一条线上的多个目标）；oneShot: 打中任何部位一枪毙命
   // desc 单独挂在武器对象上，商店简介会把它拼在通用说明后面（这样探针也能直接读来验证）
   sniper: { name: '狙击枪', type: 'gun',   dmg: 60, range: 270,  price: 9000,  auto: false, oneShot: true, pierce: true, ammo: '762', fireCd: 1.6,  mag: 5,  reload: 2.2,  bulletSpeed: 240, icon: '🎯', pose: 'sniper',
-    desc: '🎯 点击「瞄准」进入狙击镜：时间放慢到 0.5 倍，打中任何部位都是一枪毙命，一发子弹能穿透一排目标。再点一次「瞄准」退出。\n👻 瞄准状态下击杀不会升星、不会惊动同伙、也不会增加通缉 —— 杀人于无形。\n🔇 用它开枪本身也不会涨星（零颗星时随便打也不会被通缉）。' },
+    desc: '🎯 点击「瞄准」进入狙击镜：时间放慢到 0.5 倍，打中任何部位都是一枪毙命，一发子弹能穿透一排目标（每穿过一个人，后续伤害变为前一次的 60%）。再点一次「瞄准」退出。\n👻 瞄准状态下击杀不会升星、不会惊动同伙、也不会增加通缉 —— 杀人于无形。\n🔇 用它开枪本身也不会涨星（零颗星时随便打也不会被通缉）。' },
   rpg:    { name: '单筒火箭筒', type: 'gun',   dmg: 51, range: 200,  price: 12000, auto: false, ammo: 'rocket', fireCd: 2.0, mag: 1, reload: 2.6, bulletSpeed: 55,  aoe: true, icon: '🚀', pose: 'rpg' },
   // 【2026-10-13】四联火箭筒：装备后可「连发」（点一下发 1 发）或「齐发」（一次 4 发齐射）。
   // salvo 标记表示这把武器支持齐发模式，由 salvoMode 切换；连发时每次消耗 1 发火箭弹，齐发时一次消耗 4 发。
@@ -18355,8 +18355,10 @@ const WEAPONS = {
   //   startReload / autoReloadIfEmpty 自动跳过，全程不用换弹；
   // · auto:false → 只有每次点击才打一枪，fireCd 0.06s 只是最小间隔，点多快打多快；
   // · bulletSpeed:0 → bulletTravelTime 返回 0，即时命中；蓝色直线轨迹由 tracer 'laser' 画。
-  laser:  { name: '激光枪', type: 'gun',   dmg: 16, range: 150, price: 16000, auto: false, ammo: 'laserCell', fireCd: 0.06, bulletSpeed: 0, laser: true, icon: '🔫', pose: 'rifle',
-            desc: '⚡ 单点射击的激光武器：不用换弹，每次点击打出一发蓝色激光束，点得越快射速越快。消耗「激光电池」，可在商店弹药栏购买补充。' },
+  // 【fix679·2026-12-16·用户："让激光枪也有穿透效果"】加 pierce:true：和狙击枪共用 shoot() 的穿透弹道（穿人不穿墙），
+  // 蓝色光束一路画到墙/地面，线上的人和车都会被命中；每穿过一个人伤害 ×0.6。
+  laser:  { name: '激光枪', type: 'gun',   dmg: 16, range: 150, price: 16000, auto: false, pierce: true, ammo: 'laserCell', fireCd: 0.06, bulletSpeed: 0, laser: true, icon: '🔫', pose: 'rifle',
+            desc: '⚡ 单点射击的激光武器：不用换弹，每次点击打出一发蓝色激光束，可穿透一条线上的多个目标（每穿过一个人，后续伤害变为前一次的 60%）。点得越快射速越快。消耗「激光电池」，可在商店弹药栏购买补充。' },
   // 【fix588】战场限时"神奇武器"：不占商店、一次射击同时喷出多种弹道。
   // 【fix595】新增 925 碎片永久合成路线：永久持有后开火消耗万花筒子弹。
   // 【2026-12-02·fix606】短暂调到 0.20s 稳定连射。
@@ -27597,8 +27599,9 @@ function shoot(w, count) {
     const zone = zoneOf(hit.o);
     return { zone, hy: zone === 'head' ? 1.6 : (zone === 'leg' ? 0.5 : 1.05) };
   };
-  const zoneDamage = (hit, base) => {
-    if (w.oneShot && hit && (hit.k === 'r' || hit.k === 'c')) return 9999;   // 狙击：命中人体任意部位一击毙命
+  // 【fix679】第 3 参 allowOneShot=false 时不再触发 oneShot 的一击毙命（穿透时排在后面的人用递减后的常规伤害结算）
+  const zoneDamage = (hit, base, allowOneShot) => {
+    if (w.oneShot && allowOneShot !== false && hit && (hit.k === 'r' || hit.k === 'c')) return 9999;   // 狙击：命中人体任意部位一击毙命
     const z = zoneInfo(hit).zone;
     return hit && (hit.k === 'r' || hit.k === 'c') ? base * ZONE_MULT[z] : base;
   };
@@ -27823,7 +27826,11 @@ function shoot(w, count) {
     return;
   }
   // 【2026-10-13 用户要求】狙击枪：一发打穿一条线上的所有目标。
-  // 伤害走 zoneDamage（狙击 oneShot 时恒为 9999 → 打中哪个部位都是一枪毙命）。
+  // 【fix679·2026-12-16·用户："让激光枪也有穿透效果，还有让狙击枪的穿透效果也有衰减，
+  //   就是伤害每穿过一个人，伤害变为前一次的60%，激光枪也是"】
+  // 激光枪（pierce:true）与狙击枪共用这一条穿透弹道；每命中一个「人」（路人 r / 警察 c），
+  // 后续对人的伤害 ×0.6（100% → 60% → 36% → 21.6% …）。车/汽油桶/直升机不算「人」，不触发衰减。
+  // 狙击枪 oneShot 的一击毙命只保留给第一个命中的人，后面的人按 60% 递减后的常规伤害结算。
   if (w.pierce) {
     // 【fix524】先求墙的位置：狙击枪穿人不穿墙，弹道最终停在墙上
     const bhit = buildingHit(fx, fz, w.range);
@@ -27842,9 +27849,13 @@ function shoot(w, count) {
     if (!lastO) { const gh = groundHit(fx, fz, pdFar); if (gh) { _skyShot = false; farX = gh.x; farZ = gh.z; pdFar = gh.dist; } }
     const ttl = bulletTravelTime(w, pdFar);
     spawnTracer(px + fx * 0.5, muzzleY, pz + fz * 0.5, farX, shotY(farX, farZ, pdFar), farZ, currentWeapon, ttl || undefined);
+    let pierceMul = 1, pierceFirstPerson = true;   // 【fix679】穿透衰减倍率：每穿过一个人 ×0.6
     for (const hit of hits) {
       const hd = Math.hypot(hit.o.x - px, hit.o.z - pz);
-      const dmg = zoneDamage(hit, w.dmg * player.rangedAtk * inv588AtkMul());
+      const _isPerson = (hit.k === 'r' || hit.k === 'c');
+      const _base = w.dmg * player.rangedAtk * inv588AtkMul();
+      const dmg = _isPerson ? zoneDamage(hit, _base * pierceMul, pierceFirstPerson) : (_base * pierceMul);
+      if (_isPerson) { pierceFirstPerson = false; pierceMul *= 0.6; }
       const hy2 = shotY(hit.o.x, hit.o.z, hd);
       const tt = bulletTravelTime(w, hd);
       if (tt > 0) queueBullet(hit.o.x, hy2, hit.o.z, tt, () => { spawnBurst(hit.o.x, hit.o.z, 0xffcc55, 5, hy2); applyBulletHit(hit, dmg); });
@@ -41093,6 +41104,7 @@ const byName = {};
 if (location.search.indexOf('dbg') >= 0) {
   window.__CF = {
     scene: scene, camera: camera, person: person,
+    residents: residents, cops: cops, weapons: WEAPONS,   // 【fix679】调试：穿透衰减验证要摆位路人与读武器表
     cars: cars,                       // 【fix650】调试：CDP 里把车挪到州署踏道前做真实驾驶验证
     car: function () { return currentCar; },
     tg: function (x, z, yaw, pitch, ly) {
