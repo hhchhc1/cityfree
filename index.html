@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix681-gate-inspect">
+<meta name="cf-build" content="20261216-fix682-laser-no-falloff">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -18357,9 +18357,9 @@ const WEAPONS = {
   // · auto:false → 只有每次点击才打一枪，fireCd 0.06s 只是最小间隔，点多快打多快；
   // · bulletSpeed:0 → bulletTravelTime 返回 0，即时命中；蓝色直线轨迹由 tracer 'laser' 画。
   // 【fix679·2026-12-16·用户："让激光枪也有穿透效果"】加 pierce:true：和狙击枪共用 shoot() 的穿透弹道（穿人不穿墙），
-  // 蓝色光束一路画到墙/地面，线上的人和车都会被命中；每穿过一个人伤害 ×0.6。
+  // 蓝色光束一路画到墙/地面，线上的人和车都会被命中；【fix682】激光穿透不衰减，每个目标都是满额伤害。
   laser:  { name: '激光枪', type: 'gun',   dmg: 16, range: 150, price: 16000, auto: false, pierce: true, ammo: 'laserCell', fireCd: 0.06, bulletSpeed: 0, laser: true, icon: '🔫', pose: 'rifle',
-            desc: '⚡ 单点射击的激光武器：不用换弹，每次点击打出一发蓝色激光束，可穿透一条线上的多个目标（每穿过一个人，后续伤害变为前一次的 60%）。点得越快射速越快。消耗「激光电池」，可在商店弹药栏购买补充。' },
+            desc: '⚡ 单点射击的激光武器：不用换弹，每次点击打出一发蓝色激光束，可穿透一条线上的多个目标（穿透不衰减，每个目标都吃满额伤害）。点得越快射速越快。消耗「激光电池」，可在商店弹药栏购买补充。' },
   // 【fix588】战场限时"神奇武器"：不占商店、一次射击同时喷出多种弹道。
   // 【fix595】新增 925 碎片永久合成路线：永久持有后开火消耗万花筒子弹。
   // 【2026-12-02·fix606】短暂调到 0.20s 稳定连射。
@@ -27827,11 +27827,11 @@ function shoot(w, count) {
     return;
   }
   // 【2026-10-13 用户要求】狙击枪：一发打穿一条线上的所有目标。
-  // 【fix679·2026-12-16·用户："让激光枪也有穿透效果，还有让狙击枪的穿透效果也有衰减，
-  //   就是伤害每穿过一个人，伤害变为前一次的60%，激光枪也是"】
-  // 激光枪（pierce:true）与狙击枪共用这一条穿透弹道；每命中一个「人」（路人 r / 警察 c），
-  // 后续对人的伤害 ×0.6（100% → 60% → 36% → 21.6% …）。车/汽油桶/直升机不算「人」，不触发衰减。
-  // 狙击枪 oneShot 的一击毙命只保留给第一个命中的人，后面的人按 60% 递减后的常规伤害结算。
+  // 【fix679·2026-12-16·用户："让激光枪也有穿透效果，还有让狙击枪的穿透效果也有衰减"】
+  // 【fix682·用户："取消激光枪的伤害衰减，保留狙击枪的"】
+  // 激光枪（pierce:true）与狙击枪共用这一条穿透弹道；狙击枪每命中一个「人」（路人 r / 警察 c），
+  // 后续对人的伤害 ×0.6（100% → 60% → 36% → 21.6% …）；激光枪不再衰减，每个目标都吃满额伤害。
+  // 车/汽油桶/直升机不算「人」，不触发衰减。狙击枪 oneShot 的一击毙命只保留给第一个命中的人。
   if (w.pierce) {
     // 【fix524】先求墙的位置：狙击枪穿人不穿墙，弹道最终停在墙上
     const bhit = buildingHit(fx, fz, w.range);
@@ -27850,13 +27850,14 @@ function shoot(w, count) {
     if (!lastO) { const gh = groundHit(fx, fz, pdFar); if (gh) { _skyShot = false; farX = gh.x; farZ = gh.z; pdFar = gh.dist; } }
     const ttl = bulletTravelTime(w, pdFar);
     spawnTracer(px + fx * 0.5, muzzleY, pz + fz * 0.5, farX, shotY(farX, farZ, pdFar), farZ, currentWeapon, ttl || undefined);
-    let pierceMul = 1, pierceFirstPerson = true;   // 【fix679】穿透衰减倍率：每穿过一个人 ×0.6
+    let pierceMul = 1, pierceFirstPerson = true;   // 【fix679】穿透衰减倍率：狙击每穿过一个人 ×0.6
+    const decayPierce = !w.laser;                  // 【fix682】激光枪穿透但不衰减，狙击枪才递减
     for (const hit of hits) {
       const hd = Math.hypot(hit.o.x - px, hit.o.z - pz);
       const _isPerson = (hit.k === 'r' || hit.k === 'c');
       const _base = w.dmg * player.rangedAtk * inv588AtkMul();
       const dmg = _isPerson ? zoneDamage(hit, _base * pierceMul, pierceFirstPerson) : (_base * pierceMul);
-      if (_isPerson) { pierceFirstPerson = false; pierceMul *= 0.6; }
+      if (_isPerson && decayPierce) { pierceFirstPerson = false; pierceMul *= 0.6; }
       const hy2 = shotY(hit.o.x, hit.o.z, hd);
       const tt = bulletTravelTime(w, hd);
       if (tt > 0) queueBullet(hit.o.x, hy2, hit.o.z, tt, () => { spawnBurst(hit.o.x, hit.o.z, 0xffcc55, 5, hy2); applyBulletHit(hit, dmg); });
