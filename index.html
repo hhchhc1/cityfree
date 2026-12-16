@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix675-mobile-quest-magic-perf">
+<meta name="cf-build" content="20261216-fix676-devoverlay-drive-look">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -6230,7 +6230,7 @@ function setDevMode(on) {
     floatText('开发者模式已开启', '#c9a8ff');
     // 【fix632·2026-12-04·用户："开发者模式进入后，文字显示：金币999999，耐力常满就行"】
     // 原来一段四行说明又长又挡视线，精简成一行核心信息。
-    showOverlay('开发者模式\n\n金币 999999　·　耐力常满', 6);
+    showOverlay('开发者模式\n\n金币 999999　·　耐力常满', 2.5);   // 【fix676】6 秒太长，缩短到 2.5 秒
     try { saveGame(); } catch (e) {}   // 【fix633】立刻把 devGold 写进存档
   } else {
     // 【fix633】优先用持久化备份还原（刷新/读档后也有效）；只有内存备份时兜底。
@@ -20260,8 +20260,13 @@ addEventListener('touchstart', e => {
     if (isUiTouch(t.target)) continue;             // 按钮自己处理自己的触摸
     // 汽车/坦克：空白区不摇杆/不转视角。但坦克/直升机要留着给"滑动瞄准"用，
     // 否则手机上炮塔永远锁死车头、准星一动不动。
-    if (driveBtnMode() && !canVehicleAim()) continue;
-    const inJoyZone = t.clientY > innerHeight * (1 - JOY_ZONE_H) && t.clientX < innerWidth * JOY_ZONE_W;
+    // 【fix676·2026-12-16·用户："手机版设置里打开车辆驾驶过程中可以移动视角，开关打开后还是不能移动视角"】
+    // 根因：普通汽车 driveBtnMode() 为真、canVehicleAim() 为假，这里直接 continue，
+    // 空白区触摸永远进不了 look 分支（下面 touchmove 里 vehicleFreeLook 那段根本跑不到）。
+    // 开关打开时放行，让空白区滑动能启动 lookActive 改写 vehCamYaw/vehCamPitch。
+    if (driveBtnMode() && !canVehicleAim() && !PROGRESS.vehicleFreeLook) continue;
+    // 开了车辆视角拖动时，驾驶中不拉起（不显示的）摇杆，左下角空白也归视角用
+    const inJoyZone = !(state === 'drive' && PROGRESS.vehicleFreeLook) && t.clientY > innerHeight * (1 - JOY_ZONE_H) && t.clientX < innerWidth * JOY_ZONE_W;
     if (inJoyZone && joyId === null) {
       // 左下角摇杆区：按在默认停靠位附近（70px 内）就沿用默认位 —— 摇杆不跟着手指乱跳，
       // 手指按在哪就是哪个方向；按到别处才"按到哪从哪开始"。两种握法都能用。
