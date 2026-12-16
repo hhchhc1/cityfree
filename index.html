@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix677-candlelight-laser">
+<meta name="cf-build" content="20261216-fix678-inspect">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -14016,7 +14016,20 @@ function syncHeldWeaponPose() {
   // 是"沿着视线"的，透视会把长度压没（实测只剩 7px 宽）。斜着端，枪的侧面轮廓
   // 才朝着相机，看得出是什么枪。
   const yaw = personAngle.v + 0.62;
-  _hwpE.set(-0.08, yaw, 0, 'YXZ');                 // 几乎水平，侧面轮廓最完整
+  // 【fix678】武器检视（Y）：参考无畏契约的检视动作 —— 枪口上扬、枪身横向侧转露出侧面，
+  // 再绕枪管轴来回翻转展示另一面；结束后自动回到原来的端枪角度。
+  let _ix = -0.08, _iy = yaw, _iz = 0;
+  const _ip = inspectProgress();
+  if (_ip > 0) {
+    const _ie = inspectEnv(_ip);
+    if (_ie > 0.001) {
+      const _sw = Math.sin(_ip * Math.PI * 2 * 1.5);
+      _ix += (-0.40 - 0.10 * _sw) * _ie;          // 抬头
+      _iy += (0.88 + 0.20 * _sw) * _ie;           // 枪身横向侧转，侧面正对镜头
+      _iz += (1.10 + 0.50 * Math.sin(_ip * Math.PI * 2 * 1.5 + 0.6)) * _ie;   // 绕枪管轴翻转展示
+    }
+  }
+  _hwpE.set(_ix, _iy, _iz, 'YXZ');                 // 几乎水平，侧面轮廓最完整
   _hwpQ.setFromEuler(_hwpE);
   par.getWorldQuaternion(_hwpQ2).invert();         // 抵消手臂当前的旋转
   rig.quaternion.copy(_hwpQ2).multiply(_hwpQ);
@@ -14076,6 +14089,40 @@ const player = {
   sHp: 0, sStam: 0, sMelee: 0, sRanged: 0, sHpRegen: 0, sStamRegen: 0, sDrive: 0, sAccel: 0
 };
 let walkPhase = 0, punchAnim = 0, punchHand = 0, kickAnim = 0;   // punchHand: 0右拳 1左拳（拳击交替），kickAnim: 踢飞用腿
+// 【fix678·2026-12-16·用户："再给电脑版的加一个检视动作，按 Y 即可检视手中的武器，参考无畏契约游戏的检视动作，手机版无须改变"】
+// 武器检视：PC 按 Y 播放约 2.4 秒的检视动作（抬起武器 → 侧转/翻转展示 → 收回），
+// 只在步行站立时生效；移动、开火、换弹、切枪、上车、死亡镜头都会立刻打断。手机端不响应、不加按钮。
+var inspectT = 0;            // 已播放时间（秒）；0 = 未在检视
+var inspectDur = 2.4;        // 检视总时长（参考无畏契约约 2.4s）
+var inspectKey = null;       // 正在检视的武器 key
+function inspectEnv(p) {
+  // 0→1→0 包络：前 16% 抬起、后 22% 放下，中间保持；smoothstep 让起落柔和
+  if (!(p > 0) || p >= 1) return 0;
+  const up = Math.min(1, p / 0.16);
+  const dn = Math.min(1, (1 - p) / 0.22);
+  const e = Math.min(up, dn);
+  return e * e * (3 - 2 * e);
+}
+function inspectProgress() {
+  if (!(inspectT > 0) || inspectKey !== currentWeapon) return 0;
+  return Math.min(1, inspectT / inspectDur);
+}
+function cancelInspect() { inspectT = 0; inspectKey = null; }
+function startInspect() {
+  // 【fix678】手机版无须改变：触屏端直接不响应
+  if (isMobile) return;
+  if (state !== 'walk' || deathCam) return;
+  if (typeof SOC !== 'undefined' && SOC && SOC.active) return;
+  if (typeof ferrisRide !== 'undefined' && ferrisRide && ferrisRide.active) return;
+  if (grapple) return;
+  const key = currentWeapon;
+  if (!key || key === 'fist' || !WEAPONS[key]) { try { setHint('空手没有可检视的武器'); } catch (e) {} return; }
+  if (isReloading(key)) return;
+  if (punchAnim > 0.05 || kickAnim > 0.05) return;
+  if (scoping) { try { setScoping(false); } catch (e) {} }   // 开镜中按 Y：先收镜再检视
+  inspectT = 0.0001; inspectKey = key;
+  try { sfx('inspect'); } catch (e) {}
+}
 let vy = 0, onGround = true;   // 跳跃竖直速度、是否落地
 let falling = false;          // 是否处于"从高处走下来"的自由落体（区别于跳跃）
 let camShake = 0;             // 落地/撞击的镜头抖动强度（每帧指数衰减）
@@ -19935,6 +19982,8 @@ addEventListener('keydown', e => {
     }
   }
   if (k === 'r') reloadWeapon();
+  // 【fix678】PC 按 Y 检视手中的武器（startInspect 内部对手机端直接返回）
+  if (k === 'y') startInspect();
   if (k === 'f') {
     // 【fix471】用户要求：电脑上开出租车时，接客/下客用 F 键。
     // E 从此只负责下车 —— 原来 E 兼职接客，站在车场或目的地时一按 E 就被当成"接客/下客"，
@@ -21463,6 +21512,7 @@ function startReload(key, silent) {
   if (st.re > 0) return false;
   if (st.n >= magSizeOf(w)) return false;
   if ((ammoCount[w.ammo] || 0) <= 0) { if (!silent) setHint('没有' + (AMMO[w.ammo] ? AMMO[w.ammo].name : '弹药') + '了，去商店购买'); return false; }
+  if (inspectKey === key) cancelInspect();   // 【fix678】换弹打断检视
   st.re = w.reload || 1.5;
   reloadAnim = 0.0001;
   if (!silent) { sfx('reload'); setHint('换弹中...'); }
@@ -21511,6 +21561,7 @@ function consumeRound(key) {
 }
 function equipWeapon(key) {
   resetWalkAim();   // 换枪时把"拖动瞄准"的偏移归零（2026-10-13）
+  if (inspectT > 0) cancelInspect();   // 【fix678】切枪打断检视
   currentWeapon = key;
   reloadAnim = 0;
   if (WEAPONS[key] && WEAPONS[key].ammo && magSizeOf(WEAPONS[key]) && !MAG_STATE[key]) MAG_STATE[key] = { n: magSizeOf(WEAPONS[key]), re: 0 };
@@ -24422,6 +24473,7 @@ function sfx(name) {
   else if (name === 'swing') { beep(350, 0.07, 'triangle', 0.12, 250); beep(180, 0.05, 'sawtooth', 0.08, 100); }
   else if (name === 'shoot') { beep(800, 0.08, 'sawtooth', 0.3, 120); beep(1400, 0.04, 'square', 0.18, 600); noiseBurst(0.04, 0.2); beep(200, 0.06, 'triangle', 0.15, 80); }
   else if (name === 'laser') { beep(1900, 0.09, 'sawtooth', 0.20, 380); beep(2800, 0.05, 'square', 0.09, 1100); }   // 【fix677】激光枪：高频下扫"啾"
+  else if (name === 'inspect') { beep(520, 0.05, 'square', 0.10, 300); beep(880, 0.04, 'triangle', 0.07, 620); noiseBurst(0.03, 0.06); }   // 【fix678】检视武器：轻金属"咔哒"
   else if (name === 'reload') { beep(220, 0.06, 'square', 0.14, 90); beep(160, 0.08, 'square', 0.12, 70); noiseBurst(0.05, 0.10); }
   else if (name === 'reloadEnd') { beep(520, 0.05, 'square', 0.16, 260); beep(760, 0.06, 'square', 0.14, 420); }
   else if (name === 'coin') { beep(880, 0.08, 'sine', 0.18, 1500); beep(1320, 0.12, 'sine', 0.13, 1900); }
@@ -24729,19 +24781,23 @@ function oneHandStyle(style) {
   return { aR: -1.05, eR: -1.32, zR: 0.30, aL: -1.24, eL: -0.35, zL: -0.22 };
 }
 
-function animateHuman(g, phase, punch, atk, moving, punchHand, kick, reloadP) {
-  animateHumanCore(g, phase, punch, atk, moving, punchHand, kick, reloadP);
+function animateHuman(g, phase, punch, atk, moving, punchHand, kick, reloadP, inspectP) {
+  animateHumanCore(g, phase, punch, atk, moving, punchHand, kick, reloadP, inspectP);
   // 远景廉价骨架跟同一套关节旋转走：动画逻辑一行都不用改，远近的人是同一套动作
   const u = g.userData;
   if (u && u.lodRig && u.hip) syncLodRig(u);
 }
-function animateHumanCore(g, phase, punch, atk, moving, punchHand, kick, reloadP) {
+function animateHumanCore(g, phase, punch, atk, moving, punchHand, kick, reloadP, inspectP) {
   const u = g.userData; if (!u || !u.legL) return;
+  // 【fix678】武器检视进度包络（仅玩家传参；NPC 不传 → 0）
+  const _inspE = (typeof inspectP === 'number' && inspectP > 0) ? inspectEnv(inspectP) : 0;
+  const _inspS = (typeof inspectP === 'number' && inspectP > 0) ? Math.sin(inspectP * Math.PI * 2 * 1.5) : 0;
   const sw = Math.sin(phase);
   const cw = Math.cos(phase);
   const style = atk || 'fist';
   const k = punch > 0.01 ? Math.sin(punch * Math.PI) : 0;   // 0→1→0
-  const isGun = style === 'pistol' || style === 'rifle' || style === 'smg' || style === 'shotgun' || style === 'sniper' || style === 'rpg';
+  // 【fix678】laser（fix677 新增）与 ak47 补进持枪姿态白名单：待机端枪/检视/开火后坐力才能生效
+  const isGun = style === 'pistol' || style === 'rifle' || style === 'smg' || style === 'shotgun' || style === 'sniper' || style === 'rpg' || style === 'ak47' || style === 'laser';
   const isMeleeGun = style === 'chainsaw' || style === 'katana' || style === 'nunchaku';
   const isRunning = style === 'run';
   // 【fix585】跳跃越障姿态：收腿抬膝、双臂上扬，落地恢复。任何 NPC 跳过铁丝网/战壕都能看到动作。
@@ -24853,6 +24909,23 @@ function animateHumanCore(g, phase, punch, atk, moving, punchHand, kick, reloadP
     u.armL.rotation.z = ready.zL;
     if (u.elbowR) u.elbowR.rotation.x = ready.eR;
 
+    // 【fix678】武器检视（Y）：参考无畏契约 —— 双手把枪抬到胸前、枪身侧转翻转展示，
+    // 头低下来看枪，最后平滑收回端枪待机姿；移动/开火/换弹/切枪会立刻打断。
+    if (_inspE > 0.001) {
+      const _bob = _inspS * 0.03 * _inspE;
+      u.armR.rotation.x = ready.aR - 0.40 * _inspE + _bob;
+      u.armR.rotation.z = ready.zR + 0.12 * _inspE;
+      u.armR.rotation.y = -0.20 * _inspE;
+      if (u.elbowR) u.elbowR.rotation.x = ready.eR - 0.42 * _inspE;
+      u.armL.rotation.x = ready.aL - 0.42 * _inspE - _bob * 0.6;
+      u.armL.rotation.z = ready.zL - 0.22 * _inspE;
+      u.armL.rotation.y = 0.12 * _inspE;
+      if (u.elbowL) u.elbowL.rotation.x = (ready.eL || -0.4) - 0.55 * _inspE;
+      if (u.torso) { u.torso.rotation.y = 0.22 * _inspE; u.torso.rotation.x = 0.07 * _inspE; }
+      if (u.head) { u.head.rotation.x = 0.20 * _inspE; u.head.rotation.y = 0.42 * _inspE; }
+      return;
+    }
+
     // 换弹动画：右手保持拔枪，左手下仰取弹夹 -> 插入 -> 回位
     if (reloadP > 0.001) {
       const rp = reloadP;
@@ -24871,6 +24944,21 @@ function animateHumanCore(g, phase, punch, atk, moving, punchHand, kick, reloadP
       return;
     }
     return;   // 关键：端枪姿势定案，后面的老战术姿分支不要再覆盖
+  }
+
+  // 【fix678】近战武器检视（Y）：抬手把刀/棍举到胸前翻转展示，头低下来看，再收回
+  if (_inspE > 0.001 && visGun && !isGun && k <= 0.01) {
+    const _bob = _inspS * 0.05 * _inspE;
+    u.armR.rotation.x = -1.30 * _inspE + _bob;
+    u.armR.rotation.y = -0.32 * _inspE;
+    u.armR.rotation.z = 0.26 * _inspE;
+    if (u.elbowR) u.elbowR.rotation.x = -1.10 * _inspE;
+    u.armL.rotation.x = 0.08;
+    u.armL.rotation.z = 0.22;
+    if (u.elbowL) u.elbowL.rotation.x = -0.45;
+    if (u.torso) u.torso.rotation.y = 0.18 * _inspE;
+    if (u.head) { u.head.rotation.x = 0.16 * _inspE; u.head.rotation.y = 0.40 * _inspE; }
+    return;
   }
 
   if (k > 0.01) {
@@ -24938,7 +25026,7 @@ function animateHumanCore(g, phase, punch, atk, moving, punchHand, kick, reloadP
         if (u.kneeL) { u.kneeL.rotation.x = 0.3; u.kneeR.rotation.x = 0.2; }
       }
 
-    } else if (style === 'rifle' || style === 'smg' || style === 'ak47') {
+    } else if (style === 'rifle' || style === 'smg' || style === 'ak47' || style === 'laser') {
       // 步枪/冲锋枪/AK：枪托抵肩，后坐力冲击肩膀
       const recoil = k * 0.45;
       const shake = Math.sin(punch * 22) * 0.06 * k;
@@ -25040,7 +25128,7 @@ function animateHumanCore(g, phase, punch, atk, moving, punchHand, kick, reloadP
         if (u.kneeL) { u.kneeL.rotation.x = 0.2 + Math.max(0, -sw) * 0.25; u.kneeR.rotation.x = 0.2 + Math.max(0, sw) * 0.25; }
       }
 
-    } else if (style === 'rifle' || style === 'smg' || style === 'ak47') {
+    } else if (style === 'rifle' || style === 'smg' || style === 'ak47' || style === 'laser') {
       // 长枪：枪托抵肩，左手前伸扶护木，身体前倾侧转
       u.armR.rotation.x = -0.85 + breathe; u.armR.rotation.z = 0.45; u.armR.rotation.y = -0.25;
       if (u.elbowR) u.elbowR.rotation.x = -1.55;   // 右肘夹紧贴肋
@@ -26969,6 +27057,7 @@ function attack() {
   // 【足球】比赛进行中：攻击键不再挥拳/开枪，改由 updateSoccer 接管「踢球」，
   // 否则在球场上按攻击键会一边开枪一边踢球，既破坏比赛也容易误伤刚召来的队友。
   if (typeof SOC !== 'undefined' && SOC && SOC.active) return;
+  if (inspectT > 0) cancelInspect();   // 【fix678】开火/挥拳立刻打断检视
   _combatUntil = performance.now() + 2200;   // 【fix626】开火后 2.2 秒内按战斗负载收紧可见半径
   // 驾驶状态下：直升机/坦克可以射击
   if (state === 'drive' && currentCar) {
@@ -33091,6 +33180,8 @@ function update(dt) {
   // 体力：步行和驾驶都回耐
   if (player.stamina < player.maxStamina) player.stamina = Math.min(player.maxStamina, player.stamina + player.stamRegen * dt);
   const fwd = cameraForward(); const right = _camRight.set(-fwd.z, 0, fwd.x);
+  // 【fix678】离开步行（上车/被击倒等）立刻结束武器检视
+  if (state !== 'walk' && inspectT > 0) cancelInspect();
 
   if (state === 'walk') {
     // 输入方向（游泳分支在 11206 行之前就要用到，所以提到这里统一算一次）
@@ -33239,6 +33330,13 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
       }
       if (punchAnim > 0) punchAnim = Math.max(0, punchAnim - dt * 5);
       if (kickAnim > 0) kickAnim = Math.max(0, kickAnim - dt * 4.5);
+      // 【fix678】武器检视计时：移动/开火/换弹/切枪/死亡镜头立即打断，播满 inspectDur 自动收回
+      if (inspectT > 0) {
+        inspectT += dt;
+        if (inspectKey !== currentWeapon || moving || deathCam || punchAnim > 0.05 || kickAnim > 0.05 || isReloading(currentWeapon) || inspectT >= inspectDur) {
+          cancelInspect();
+        }
+      }
       // 【2026-10-21·fix36】开火后的 0.3 秒内**平滑转**向准星方向（16 rad/s ≈ 0.2 秒转 180°，
       // 快到跟手但不僵直）。必须放在上面"按移动方向转身"之后 —— 否则会被移动逻辑每帧覆盖。
       if (_faceAimT > 0) {
@@ -33246,7 +33344,7 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
         personAngle.v = approachAngle(personAngle.v, _faceAimAng, 16 * dt);
       }
       person.rotation.y = personAngle.v;
-      animateHuman(person, walkPhase, punchAnim, currentWeapon, moving, punchHand, kickAnim, reloadAnim);
+      animateHuman(person, walkPhase, punchAnim, currentWeapon, moving, punchHand, kickAnim, reloadAnim, inspectProgress());
       // 端平手上的武器（摆臂动画之后再做，否则会被动画覆盖回去）。
       // 挥砍/踢腿时不端平：让武器跟着手臂一起挥出去，看起来才有力；端平反而像举着不动。
       if (punchAnim <= 0 && kickAnim <= 0) syncHeldWeaponPose();
@@ -34169,6 +34267,11 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     rig.visible = true;
     rig.position.copy(camera.position);
     rig.quaternion.copy(camera.quaternion);
+    // 【fix678】武器检视（PC 按 Y）：第一人称把武器举到视野中央、侧转 + 翻转展示，左手跟上去托住
+    const _ip = (typeof inspectProgress === 'function') ? inspectProgress() : 0;
+    const _ie = _ip > 0 ? inspectEnv(_ip) : 0;
+    const _isp = Math.sin(_ip * Math.PI * 2 * 1.5);
+    const inspecting = _ie > 0.001;
     const fpKey = (key && key !== 'fist') ? key : null;
     if (fpKey !== fpViewWeaponKey) {
       if (fpViewWeapon) { if (fpViewWeapon.parent) fpViewWeapon.parent.remove(fpViewWeapon); fpViewWeapon = null; }
@@ -34183,6 +34286,14 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
           fpViewWeapon = m;
         }
       }
+    }
+    if (fpViewWeapon) {
+      // 【fix678】检视时绕自身轴翻转露出侧面并缓慢摆动；平时保持原握持角度
+      fpViewWeapon.rotation.set(
+        -0.10 - 0.22 * _ie + _isp * 0.10 * _ie,
+        Math.PI - 0.32 - 1.10 * _ie + _isp * 0.34 * _ie,
+        -0.06 + 0.92 * _ie + _isp * 0.24 * _ie
+      );
     }
     const t = performance.now() * 0.001;
     // 【fix518】必须拿 walkPhase 判断步行移动：原来的 speed.v 只在驾驶时变化，
@@ -34210,12 +34321,15 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     const reloadCycle = reloading ? Math.sin(rp * Math.PI * 6) : 0;   // 0→1 三个完整来回
 
     // 右臂先定姿，再取右手手腕位置（左手要贴过去，必须知道右臂这一帧转到哪）
-    fpViewArmR.position.y = bR.py + bob;
-    fpViewArmR.rotation.x = (sw > 0.01) ? (bR.x - sw * 0.85) : (bR.x + stepR * ampR);
-    fpViewArmR.rotation.z = (sw > 0.01) ? (bR.z + sw * 0.40) : (bR.z - stepR * 0.06);
+    // 【fix678】检视时右臂把武器举到视野中央（抬起 + 内收 + 略转）
+    fpViewArmR.position.x = bR.px - 0.13 * _ie;
+    fpViewArmR.position.y = bR.py + bob * (1 - _ie) + 0.13 * _ie;
+    fpViewArmR.rotation.x = (sw > 0.01) ? (bR.x - sw * 0.85) : (bR.x + stepR * ampR - 0.30 * _ie);
+    fpViewArmR.rotation.z = (sw > 0.01) ? (bR.z + sw * 0.40) : (bR.z - stepR * 0.06 + 0.14 * _ie);
+    fpViewArmR.rotation.y = -0.12 - 0.10 * _ie;
 
     let ltx, lty, ltz, lrx, lrz;
-    if (shooting || reloading) {
+    if (shooting || reloading || inspecting) {
       // 贴腕：把右手 hand 节点转到 rig 本地坐标；左手 hand 在自身 local z=-0.38，
       // 所以左臂 group 的 z 要补回 +0.36，手才落在右腕上而不是陷进右臂里。
       if (!fpViewHandWorld) { fpViewHandWorld = new THREE.Vector3(); fpViewHandLocal = new THREE.Vector3(); }
@@ -34235,6 +34349,14 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
         lrx += reloadCycle * 0.16;
         lrz += reloadCycle * 0.04;
       }
+      if (inspecting) {
+        // 【fix678】检视：左手贴着右手/枪身一起翻看
+        ltx += -0.02 - _isp * 0.02 * _ie;
+        lty += 0.02 + Math.abs(_isp) * 0.015 * _ie;
+        ltz += 0.06 + _isp * 0.04 * _ie;
+        lrx += 0.06 + _isp * 0.10 * _ie;
+        lrz += -0.10 - _isp * 0.08 * _ie;
+      }
     } else {
       // 持枪待机/走路 + 近战待机：和拿刀完全同一套自然摆动
       ltx = bL.px + stepL * 0.06;
@@ -34252,7 +34374,7 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     fpViewArmL.position.x += (ltx - fpViewArmL.position.x) * kSmooth;
     fpViewArmL.position.z += (ltz - fpViewArmL.position.z) * kSmooth;
     // 贴腕时 lty 已经包含右臂的 bob，不能再加一次，否则左手会比右腕高出一截
-    const ltyBob = (shooting || reloading) ? 0 : bob;
+    const ltyBob = (shooting || reloading || inspecting) ? 0 : bob;
     fpViewArmL.position.y += (lty + ltyBob - fpViewArmL.position.y) * kSmooth;
     fpViewArmL.rotation.x = lrx;
     fpViewArmL.rotation.z = lrz;
