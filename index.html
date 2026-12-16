@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix686-inspect-hand">
+<meta name="cf-build" content="20261216-fix687-gate-notice">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -36718,8 +36718,19 @@ wtex.center.set(0.5, 0.5); wtex.rotation = 0;   // 【fix175】流向再转 90 �
       gateDoorCol.top = (gateOpenT > 0.7) ? -9999 : 8.5;   // 门基本推开才撤掉碰撞，免得车从门板里穿过去
     };
     let _gateHintT = 0;
+    // 【fix687·用户："当玩家在古建筑城时，夜晚降临的时候屏幕跳出文字提醒 城门已关闭，天亮的时候提醒城门已开启"】
+    let gateWasDay = gateIsDay();
     const updateCityGate = (dt) => {
       const day = gateIsDay();
+      if (day !== gateWasDay) {
+        gateWasDay = day;
+        // 只在古建城内提示（含木桥/护城河两岸），主城/别处不打扰
+        const px = person ? person.position.x : 0, pz = person ? person.position.z : 0;
+        if (px > LH.ancX0 - 60 && px < LH.ancX1 + 20 && pz > LH.z0 - 20 && pz < LH.z1 + 20) {
+          try { floatText(day ? '☀️ 城门已开启' : '🌙 城门已关闭', day ? '#8effb0' : '#ffcf87'); } catch (e) {}
+          try { setHint(day ? '☀️ 城门已开启，车辆可以进出古城' : '🌙 城门已关闭，天亮后自动开启'); } catch (e) {}
+        }
+      }
       // 【fix681】「门洞有人先不关」只在门还开着/正在关的时候生效；门一旦完全合上，
       // 来车靠近绝不能把门重新顶开——否则夜里车照样能穿门而过（用户报的 bug）。
       const blocked = gateOpenT > 0.05 ? gateDoorBlocked() : false;
