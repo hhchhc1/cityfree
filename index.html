@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261214-fix674-scope-hide-heli-roof">
+<meta name="cf-build" content="20261216-fix675-mobile-quest-magic-perf">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -611,6 +611,29 @@
   }
   .qt-abort:hover { background: rgba(255,90,70,.32); color: #fff; }
   .qt-abort:active { transform: translateY(1px); }
+  /* 【fix675·2026-12-16·用户："手机版任务接收之后左上角太大了太长了，挡视野太严重"】
+     手机端（html.cf-mobile）任务条整体收窄 + 缩小一档：宽度上限 44vw/280px，不再横跨屏幕；
+     目标/副标题单行省略不换行，音符格 15px 一行放得下。桌面端保持原样。 */
+  html.cf-mobile #questTracker {
+    top: 6px; left: 8px; right: auto; gap: 4px;
+    width: auto; max-width: min(280px, 44vw);
+  }
+  html.cf-mobile .qt-card { padding: 4px 7px; border-left-width: 3px; border-radius: 6px; }
+  html.cf-mobile .qt-head { gap: 4px; }
+  html.cf-mobile .qt-name { font-size: 11px; letter-spacing: 0; }
+  html.cf-mobile .qt-timer { font-size: 11px; }
+  html.cf-mobile .qt-obj {
+    font-size: 10px; margin-top: 2px; line-height: 1.3;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  html.cf-mobile .qt-bar { height: 4px; margin-top: 4px; }
+  html.cf-mobile .qt-sub {
+    font-size: 9px; margin-top: 2px; line-height: 1.3;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  html.cf-mobile .bz-notes { gap: 2px; margin-top: 3px; flex-wrap: nowrap; }
+  html.cf-mobile .bz-note { width: 15px; height: 15px; font-size: 9px; border-radius: 4px; }
+  html.cf-mobile .qt-abort { padding: 1px 6px; font-size: 9px; border-radius: 4px; }
   /* 赛车任务屏幕引导箭头 */
   #raceGuide { position: fixed; z-index: 93; pointer-events: none; font-family: sans-serif; display: none; width: 120px; }
   #raceGuide .rg-arrow { font-size: 32px; line-height: 1; color: #ffd24a; text-shadow: 0 2px 10px rgba(0,0,0,.95); text-align: center; }
@@ -1412,6 +1435,8 @@ function initSkyDome() {
 
 const coarsePointer = matchMedia('(pointer: coarse)').matches;
 const isMobile = coarsePointer || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 0);
+// 【fix675】给根元素挂 cf-mobile 类，CSS 里用 html.cf-mobile 前缀做手机端专属紧凑布局（任务条等）
+try { if (isMobile) document.documentElement.classList.add('cf-mobile'); } catch (e) {}
 // 手机卡顿主要来自 draw call 数量（大量关节 NPC）与过高像素比，而不是抗锯齿本身。
 // 已把 NPC 每人的网格数砍半，腾出余量后重新开启抗锯齿提升画质；像素比仍上限 1.5 控填充率。
 // 【性能·根因一】分辨率与抗锯齿
@@ -21186,7 +21211,24 @@ function tryToggle() {
   }
 }
 function setHint(t) { const el = document.getElementById('hintText'); if (el) hudText(el, 'hint', t); }   // 走 hudText → 手机端自动过滤键盘键位
+let _ftActive = 0, _ftSweepT = 0;
+const _ftRecent = Object.create(null);
 function floatText(t, color) {
+  // 【fix675·2026-12-16·用户："手机上万花筒打人打车帧率很低很卡，直接卡死闪退"】
+  // 根因：万花筒一轮 13 条弹道命中多辆车/人时，每次伤害都调 floatText 新建带动画的 DOM
+  // （.float-text 带 2 秒 CSS 动画），持续开火每秒上百个节点 → 手机渲染进程直接卡死。
+  // 节流：同一文本 350ms 内只飘一次；同屏存活上限手机 10 / 桌面 48。
+  const _cap = isMobile ? 10 : 48;
+  if (_ftActive >= _cap) return;
+  const _now = performance.now();
+  const _key = String(t);
+  if (_ftRecent[_key] && _now - _ftRecent[_key] < 350) return;
+  _ftRecent[_key] = _now;
+  if (_now - _ftSweepT > 1000) {
+    _ftSweepT = _now;
+    for (const k in _ftRecent) { if (_now - _ftRecent[k] > 1200) delete _ftRecent[k]; }
+  }
+  _ftActive++;
   const el = document.createElement('div');
   el.className = 'float-text';
   el.textContent = t;
@@ -21195,7 +21237,7 @@ function floatText(t, color) {
   el.style.left = (50 + (Math.random() * 40 - 20)) + 'vw';   // 拾取显示更分散
   el.style.top = (35 + Math.random() * 10) + 'vh';   // 垂直也分散
   document.body.appendChild(el);
-  setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 2000);   // 显示时间稍微长一点
+  setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); _ftActive = Math.max(0, _ftActive - 1); }, 2000);   // 显示时间稍微长一点
 }
 let overlayTimer = 0;
 function showOverlay(t, sec) {
@@ -23171,7 +23213,7 @@ function effectCap() {
   const e = perfEco();
   if (e >= 3) return 70;
   if (e >= 2) return 110;
-  return isMobile ? 160 : 320;
+  return isMobile ? 110 : 320;   // 【fix675】手机 160→110：万花筒一轮命中会瞬间打满粒子池
 }   // 同屏粒子上限（超出就回收最老的）
 function fxEnsure() {
   if (_fxInst || _fxBroken) return;
@@ -23233,7 +23275,10 @@ function spawnBurst(x, z, color, n, y) {
   // y 可选：不传则贴地面（按地形高度），传入则用真实高度（楼顶/空中命中用）
   const baseY = (typeof y === 'number') ? y : terrainHeight(x, z) + 0.9;
   const cap = effectCap();
-  const count = Math.max(0, Math.min(n || 8, cap));
+  // 【fix675】手机端粒子数减半：万花筒一轮命中生成大量火花，手机填充率/实例矩阵更新吃紧
+  let _n = n || 8;
+  if (isMobile) _n = Math.ceil(_n * 0.5);
+  const count = Math.max(0, Math.min(_n, cap));
   for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2, sp = 2 + Math.random() * 4;
     fxPush(x, baseY, z, color, 0.09, Math.cos(a) * sp, 3 + Math.random() * 4, Math.sin(a) * sp, 0.45);
@@ -23247,6 +23292,8 @@ const _fireballs = [];
 const _fbGeo = new THREE.SphereGeometry(1, 10, 8);
 const _ringGeo = new THREE.RingGeometry(0.72, 1, 24);
 function spawnFireball(x, y, z, r0, r1, dur, color) {
+  // 【fix675】手机端火球缩小 30%：加色混合大球覆盖整屏时手机 GPU 填充率直接爆（卡死/闪退主因之一）
+  if (isMobile) { r1 *= 0.7; r0 *= 0.85; }
   const cap = isMobile ? 22 : 30;   // 【fix418】齐发四发需要十几个火球，原来 5 个上限把前面的顶掉了
   if (_fireballs.length >= cap) { const o = _fireballs.shift(); scene.remove(o.m); o.m.material.dispose(); }
 const mat = new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -23256,6 +23303,8 @@ const mat = new THREE.MeshBasicMaterial({ color: color, transparent: true, opaci
   _fireballs.push({ m: m, t: 0, dur: dur, r0: r0, r1: r1, ring: false });
 }
 function spawnShockRing(x, y, z, r0, r1, dur, color) {
+  // 【fix675】手机端冲击波缩小 28%
+  if (isMobile) { r1 *= 0.72; }
   const cap = isMobile ? 14 : 18;   // 【fix418】冲击波上限同步放大
   if (_fireballs.length >= cap) { const o = _fireballs.shift(); scene.remove(o.m); o.m.material.dispose(); }
 const mat = new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
@@ -23606,7 +23655,7 @@ function explodeCar(v) {
   // 【fix151】车辆爆炸也做大：两颗火球 + 冲击波 + 碎片翻倍
   const _wy = terrainHeight(v.x, v.z);
 spawnFireball(v.x, _wy + 2.4, v.z, 1.2, 4.4, 0.4, 0xffe066);
-spawnFireball(v.x, _wy + 1.7, v.z, 0.8, 3.4, 0.55, 0xff8c1a);
+if (!isMobile) spawnFireball(v.x, _wy + 1.7, v.z, 0.8, 3.4, 0.55, 0xff8c1a);   // 【fix675】手机端只留 1 个火球，少一层叠屏加色混合
 spawnShockRing(v.x, _wy, v.z, 1.2, 11, 0.55, 0xffc45a);
   spawnBurst(v.x, v.z, 0xff3300, 110); spawnBurst(v.x, v.z, 0xffaa00, 70); spawnBurst(v.x, v.z, 0xffe066, 40); spawnBurst(v.x, v.z, 0x111111, 55);
   for (let _i = 0; _i < 9; _i++) emitSmoke(v.x + (Math.random() - 0.5) * 2.0, 1.1 + Math.random() * 1.6, v.z + (Math.random() - 0.5) * 2.0, true);
@@ -23733,13 +23782,20 @@ function damageCar(v, n, showText) {
   if (invFriendlyVehicle(v)) { invFriendlyHitHint(); return; }
   const dur = carDurability(v);
   v.damage = (v.damage || 0) + (n || 1);
+  // 【fix675】手机端同一辆车 120ms 内只做一次命中视觉反馈：万花筒一轮 13 条弹道几乎同时
+  // 砸在同一辆车上，原来每次命中都爆火花 + 飘字（13 个飘字 + 52 颗粒子），手机直接卡顿。
+  const _visNow = performance.now();
+  const _visOk = !isMobile || !v._dmgVisT || _visNow - v._dmgVisT > 120;
+  if (_visOk) v._dmgVisT = _visNow;
   // 每次挨打都出一小簇火花（撞击感），但大团火花/烟要等真的损毁了才有
-  spawnBurst(v.x, v.z, 0xffaa33, 4);
+  if (_visOk) spawnBurst(v.x, v.z, 0xffaa33, 4);
   // 飘字只给"玩家自己的车 / 玩家主动攻击的车"看；AI 互撞、撞墙不再弹到你屏幕上
-  if (showText === undefined ? v === currentCar : showText) floatText('-' + (Math.round((n || 1) * 10) / 10) + ' 耐久', '#ffcc55');
+  if (_visOk && (showText === undefined ? v === currentCar : showText)) floatText('-' + (Math.round((n || 1) * 10) / 10) + ' 耐久', '#ffcc55');
   const pct = (v.damage || 0) / dur;
-  if (pct >= CAR_WRECK_AT) { spawnBurst(v.x, v.z, 0xff6600, 12); spawnBurst(v.x, v.z, 0xffaa00, 8); }
-  else if (pct >= CAR_SMOKE_HEAVY_AT) spawnBurst(v.x, v.z, 0xffaa00, 6);
+  if (_visOk) {
+    if (pct >= CAR_WRECK_AT) { spawnBurst(v.x, v.z, 0xff6600, 12); spawnBurst(v.x, v.z, 0xffaa00, 8); }
+    else if (pct >= CAR_SMOKE_HEAVY_AT) spawnBurst(v.x, v.z, 0xffaa00, 6);
+  }
   if (v.damage >= dur) {
     spawnBurst(v.x, v.z, 0xff2200, 38);
     emitSmoke(v.x, 1.8, v.z, true);
@@ -24266,7 +24322,15 @@ function noiseBurst(dur, vol) {
     src.stop(t0 + dur + 0.02);
   } catch (e) {}
 }
+const _sfxLastAt = Object.create(null);
 function sfx(name) {
+  // 【fix675】手机端同名音效 70ms 内只播一次：万花筒一轮命中会连续调多次 hit/boom，
+  // 每次 beep/noiseBurst 都新建振荡器+噪声源节点，叠加成卡顿。桌面端不节流。
+  if (isMobile) {
+    const _sn = performance.now();
+    if (_sfxLastAt[name] && _sn - _sfxLastAt[name] < 70) return;
+    _sfxLastAt[name] = _sn;
+  }
   if (name === 'punch') { beep(150, 0.06, 'square', 0.28, 50); beep(80, 0.1, 'sawtooth', 0.22, 35); noiseBurst(0.05, 0.15); }
   else if (name === 'swing') { beep(350, 0.07, 'triangle', 0.12, 250); beep(180, 0.05, 'sawtooth', 0.08, 100); }
   else if (name === 'shoot') { beep(800, 0.08, 'sawtooth', 0.3, 120); beep(1400, 0.04, 'square', 0.18, 600); noiseBurst(0.04, 0.2); beep(200, 0.06, 'triangle', 0.15, 80); }
@@ -25008,36 +25072,60 @@ function ammoLidMaterial() {
   if (!_ammoLidMat) _ammoLidMat = new THREE.MeshBasicMaterial({ color: 0xfff4c2 });
   return _ammoLidMat;
 }
+// 【fix675】掉落物几何/材质全局共享：原来每次击杀都 new 一套几何 + 材质且从不 dispose，
+// 万花筒打一片人时持续泄漏 GPU 资源（手机显存/内存涨爆直接闪退），也拖慢每帧遍历。
+const _dropShared = {};
+function _dropRes() {
+  if (_dropShared.ready) return _dropShared;
+  _dropShared.ready = true;
+  _dropShared.coinGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.08, 14);
+  _dropShared.coinMat = new THREE.MeshLambertMaterial({ color: 0xffd700, emissive: 0x5a4200 });
+  _dropShared.medBoxGeo = new THREE.BoxGeometry(0.44, 0.3, 0.3);
+  _dropShared.medBoxMat = new THREE.MeshLambertMaterial({ color: 0xf5f5f5, emissive: 0x333333 });
+  _dropShared.crossHGeo = new THREE.BoxGeometry(0.17, 0.05, 0.06);
+  _dropShared.crossVGeo = new THREE.BoxGeometry(0.05, 0.17, 0.06);
+  _dropShared.crossMat = new THREE.MeshBasicMaterial({ color: 0xd32f2f });
+  _dropShared.ammoBoxGeo = new THREE.BoxGeometry(0.38, 0.26, 0.52);
+  _dropShared.ammoLidGeo = new THREE.BoxGeometry(0.40, 0.05, 0.54);
+  _dropShared.boostCoreGeo = new THREE.IcosahedronGeometry(0.34, 0);
+  _dropShared.boostCoreMat = new THREE.MeshLambertMaterial({ color: 0x2be0c0, emissive: 0x0d6b5c });
+  _dropShared.boostRingGeo = new THREE.TorusGeometry(0.46, 0.055, 6, 18);
+  _dropShared.boostRingMat = new THREE.MeshBasicMaterial({ color: 0x7ef7e4 });
+  _dropShared.boostHaloGeo = new THREE.RingGeometry(0.42, 0.66, 20);
+  _dropShared.boostHaloMat = new THREE.MeshBasicMaterial({ color: 0x5df0d8, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+  return _dropShared;
+}
 function spawnDrop(x, z, kind, value, ammoType) {
   const g = new THREE.Group();
+  const R = _dropRes();
   if (kind === 'gold') {
-    const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 14), new THREE.MeshLambertMaterial({ color: 0xffd700, emissive: 0x5a4200 }));
+    const coin = new THREE.Mesh(R.coinGeo, R.coinMat);
     coin.rotation.z = Math.PI / 2;
     coin.position.y = 0.5; g.add(coin);
   } else if (kind === 'medkit') {
     // 医疗箱：白色药箱 + 红十字，残血（非满血）击杀敌人掉落，拾取回血
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.3, 0.3), new THREE.MeshLambertMaterial({ color: 0xf5f5f5, emissive: 0x333333 }));
+    const box = new THREE.Mesh(R.medBoxGeo, R.medBoxMat);
     box.position.y = 0.55; g.add(box);
-    const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.05, 0.06), new THREE.MeshBasicMaterial({ color: 0xd32f2f }));
-    const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.17, 0.06), new THREE.MeshBasicMaterial({ color: 0xd32f2f }));
+    const c1 = new THREE.Mesh(R.crossHGeo, R.crossMat);
+    const c2 = new THREE.Mesh(R.crossVGeo, R.crossMat);
     const cross = new THREE.Group(); cross.add(c1); cross.add(c2);
     cross.position.set(0, 0.55, 0.17); g.add(cross);
   } else if (kind === 'boost') {
     // 强化包（医院门口专用）：青色发光晶体 + 旋转光环 + 地面光斑，远远就能看见
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 0), new THREE.MeshLambertMaterial({ color: 0x2be0c0, emissive: 0x0d6b5c }));
+    const core = new THREE.Mesh(R.boostCoreGeo, R.boostCoreMat);
     core.position.y = 0.62; g.add(core);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.055, 6, 18), new THREE.MeshBasicMaterial({ color: 0x7ef7e4 }));
+    const ring = new THREE.Mesh(R.boostRingGeo, R.boostRingMat);
     ring.rotation.x = Math.PI / 2; ring.position.y = 0.62; g.add(ring);
-    const halo = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.66, 20), new THREE.MeshBasicMaterial({ color: 0x5df0d8, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }));
+    const halo = new THREE.Mesh(R.boostHaloGeo, R.boostHaloMat);
     halo.rotation.x = -Math.PI / 2; halo.position.y = 0.06; g.add(halo);
   } else {
     // 子弹箱：加大 + 轻微自发光 + 顶部白亮条。
     // 原来只有 0.22×0.16×0.32 还不发光，跟金币一起掉在地上的时候根本注意不到，
     // 玩家一直以为"打死了只掉金币不掉子弹"（其实有掉，只是看不见）。
     const ammoCol = AMMO[ammoType] ? AMMO[ammoType].box : 0x9a6b1f;
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.26, 0.52), ammoBoxMaterial(ammoCol));
+    const box = new THREE.Mesh(R.ammoBoxGeo, ammoBoxMaterial(ammoCol));
     box.position.y = 0.46; g.add(box);
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.05, 0.54), ammoLidMaterial());
+    const lid = new THREE.Mesh(R.ammoLidGeo, ammoLidMaterial());
     lid.position.y = 0.60; g.add(lid);
   }
   // 掉落位置随机散开 (半径 1.5 内随机)
@@ -25047,6 +25135,12 @@ function spawnDrop(x, z, kind, value, ammoType) {
   const dropZ = z + Math.sin(dropAngle) * dropDist;
   const baseY = terrainHeight(dropX, dropZ) + 0.4;
   g.position.set(dropX, baseY, dropZ);
+  // 【fix675】掉落物上限：超出上限移除最老的（共享几何/材质，直接 scene.remove 即可）
+  const _dropCap = isMobile ? 60 : 140;
+  while (drops.length >= _dropCap) {
+    const old = drops.shift();
+    if (old && old.group) scene.remove(old.group);
+  }
   scene.add(g);
   drops.push({ group: g, x: dropX, z: dropZ, baseY, kind, value, ammoType, life: 40, bob: Math.random() * 6 });
 }
@@ -26327,7 +26421,10 @@ function damageResident(r, dmg, by, fromNpc) {
   // ⚠️ 基地守卫的 faction 是 0，恰好等于「黄帮」的编号。若不排除，打一个守卫会让全城黄帮
   // 都来打玩家（守卫自己有 alertBaseGuards 的全员警报，不需要帮派连锁）。
   const tgt = fromNpc || (by !== 'stealth' ? 'player' : null);
-  if (tgt && !r.isBaseGuard) {
+  // 【fix675】同一目标 150ms 内重复受击不再反复做全量帮派连锁遍历（万花筒多发齐射会连续命中同一人）
+  const _spNow = performance.now();
+  if (tgt && !r.isBaseGuard && (!r._spreadT || _spNow - r._spreadT > 150)) {
+    r._spreadT = _spNow;
     const gangSpread = (r.faction === 3);   // 3 = 黑帮（FACTIONS[3]）
     for (const o of residents) {
       if (o === r || !o.alive || o.isBaseGuard) continue;
@@ -26352,12 +26449,17 @@ function hitCop(c, dmg, by) {
     c.huntT = 8;
     // 【fix547】一个警察挨打，附近同僚一起上：原来只有被打的那个记仇（huntT），
     // 旁边的人继续站着看戏，玩家 0 星打警察时尤其明显。
-    try {
-      for (const o of cops) {
-        if (o === c || !o.alive || o.down) continue;
-        if (Math.hypot(o.x - c.x, o.z - c.z) < 60) o.huntT = Math.max(o.huntT || 0, 8);
-      }
-    } catch (e) {}
+    // 【fix675】同一警察 150ms 内重复受击不重复扫同僚（万花筒多发齐射会连续命中同一人）
+    const _cNow = performance.now();
+    if (!c._allyT || _cNow - c._allyT > 150) {
+      c._allyT = _cNow;
+      try {
+        for (const o of cops) {
+          if (o === c || !o.alive || o.down) continue;
+          if (Math.hypot(o.x - c.x, o.z - c.z) < 60) o.huntT = Math.max(o.huntT || 0, 8);
+        }
+      } catch (e) {}
+    }
   }
   spawnBurst(c.x, c.z, 0xff5533, 8);
   if (by !== 'npc' && by !== 'stealth') addHeat(25);   // 攻击警察会累积通缉热度（非玩家击杀、暗杀不加热度）
@@ -27020,9 +27122,16 @@ function inv588MagicHitScan(px, pz, dx, dz, range, muzzleY, slope, cand) {
   }
   return best;
 }
-function inv588MagicBlast(tx, tz, R, dmg, rocket, ty) {
+function inv588MagicBlast(tx, tz, R, dmg, rocket, ty, seen) {
   const apply = (o, k, dist) => {
     if (!o) return;
+    // 【fix675】一次齐射对同一目标最多结算 2 次伤害：原来 13 条弹道几乎同时命中同一辆车/人，
+    // 每条都触发一次完整伤害链 + 帮派连锁遍历 + 特效，手机 CPU 直接被打满（卡死/闪退）。
+    if (seen) {
+      const _c = seen.get(o) || 0;
+      if (_c >= 2) return;
+      seen.set(o, _c + 1);
+    }
     // 【fix634】衰减 R*1.6 → R*2.0；【fix635】再放到 R*2.4，擦边也能打出有效伤害
     const fall = 1 - dist / (R * 2.4);
     if (fall <= 0) return;
@@ -27169,6 +27278,7 @@ function inv588MagicVolley(w) {
   //   ② 每条弹道都在枪口 1m 处喷 2 颗 0.09m 的方块粒子，13 条 = 26 颗糊在镜头上。
   // 现在：霰弹改用细单线（'pistol'），第一人称不喷枪口粒子、命中火花也减半。
   const _fpMagic = !!(typeof PROGRESS !== 'undefined' && PROGRESS.firstPerson && state === 'walk');
+  const _volleyHit = new Map();   // 【fix675】本轮齐射已结算次数（同一目标最多 2 次）
   for (const sp of volley) {
     const a = baseA + sp.s + (Math.random() - 0.5) * (sp.k === 'shotgun' ? 0.030 : 0.022);
     const dx = Math.sin(a), dz = Math.cos(a);
@@ -27204,7 +27314,7 @@ function inv588MagicVolley(w) {
         const dmg = sp.d * inv588AtkMul() * inv588MagicDmgMul();
         // 【fix599】真实范围伤害：人/警察/载具都走各自伤害入口；载具会显示耐久变化。
         // 【fix605】把命中高度 ty 传下去，空中直升机/飞碟按 3D 距离结算。
-        inv588MagicBlast(tx, tz, R, dmg, sp.rkt, ty);
+        inv588MagicBlast(tx, tz, R, dmg, sp.rkt, ty, _volleyHit);
       } catch (e) {}
     });
   }
