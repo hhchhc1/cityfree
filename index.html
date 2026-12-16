@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix685-gate-keepout">
+<meta name="cf-build" content="20261216-fix686-inspect-hand">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -34256,10 +34256,11 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     fist.scale.set(1, 0.9, 1.15); hand.add(fist);
     const knuckle = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.028, 0.03), band);
     knuckle.position.set(0, 0.028, -0.045); hand.add(knuckle);
-    // 【fix683】检视时整条右臂（肘/前臂/拳套）都会挡住居中的枪身，留引用以便临时隐藏；
-    // 武器是之后挂到 hand 上的独立节点，不在这个列表里，hide 时仍然可见。
+    // 【fix683→fix686】检视时右臂的肘/前臂会挡住居中的枪身，但拳头要稍微露出来；
+    // 分别留引用：allMeshes=整条臂，handMeshes=拳套+指节。武器是之后挂到 hand 上的独立节点。
     g.userData.allMeshes = [];
     g.traverse(o => { if (o.isMesh) g.userData.allMeshes.push(o); });
+    g.userData.handMeshes = [fist, knuckle];
     g.userData.hand = hand;
     return g;
   }
@@ -34290,9 +34291,10 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     const _ie = _ip > 0 ? inspectEnv(_ip) : 0;
     const _isp = Math.sin(_ip * Math.PI * 2 * 1.5);
     const inspecting = _ie > 0.001;
-    // 【fix683】检视时整条右臂都会挡住居中的枪身，临时隐藏其所有网格；枪是 hand 的独立子节点不受影响
+    // 【fix686】检视时只隐去右臂的肘/前臂（挡枪的大块），保留拳头稍微露出；枪是 hand 的独立子节点不受影响
     if (fpViewArmR && fpViewArmR.userData.allMeshes) {
-      for (const m of fpViewArmR.userData.allMeshes) m.visible = !inspecting;
+      const _handMeshes = fpViewArmR.userData.handMeshes || [];
+      for (const m of fpViewArmR.userData.allMeshes) m.visible = !inspecting || _handMeshes.indexOf(m) >= 0;
     }
     const fpKey = (key && key !== 'fist') ? key : null;
     if (fpKey !== fpViewWeaponKey) {
