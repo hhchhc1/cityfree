@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix683-inspect-pose">
+<meta name="cf-build" content="20261216-fix684-gate-clear">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -36680,8 +36680,10 @@ wtex.center.set(0.5, 0.5); wtex.rotation = 0;   // 【fix175】流向再转 90 �
     LH_BLD.push({ minX: wallX - 4.8, maxX: wallX + 4.8, minZ: GATE_Z - 9.6, maxZ: GATE_Z + 9.6, minY: GATE_BASE_H, top: GATE_BASE_H + 20 });
     const gateDoorCol = { minX: wallX - 1.2, maxX: wallX + 1.2, minZ: GATE_Z - GATE_HALF, maxZ: GATE_Z + GATE_HALF, minY: 0, top: 8.5 };
     LH_BLD.push(gateDoorCol);
-    // 引坡西端桥台：挡住西岸地面上的人/车从 x=1648 直接“瞬移”上 2.9m 高的桥面（桥上 y≥2.6 的人/车不受影响）
-    LH_BLD.push({ minX: 1644.4, maxX: 1648, minZ: GATE_Z - GATE_HALF, maxZ: GATE_Z + GATE_HALF, minY: 0, top: 2.9 });
+    // 引坡西端桥台：挡住西岸地面上的人/车从 x=1648 直接“瞬移”上 2.9m 高的桥面。
+    // 【fix684】top 2.9→2.5：原判定要求脚底≥2.6 才放行，车下坡出城时脚底略低于桥面就被这座
+    // 看不见的台基顶住、反复掉耐久卡死；2.5 仍挡得住地面(y=0)的人车，却给桥面来车留足余量。
+    LH_BLD.push({ minX: 1644.4, maxX: 1648, minZ: GATE_Z - GATE_HALF, maxZ: GATE_Z + GATE_HALF, minY: 0, top: 2.5 });
     // ---- ⑧ 石砌引坡（顶面与 linhaiHeight 的坡道高度完全一致）----
     const rampMat = _brickMat(1 / 3.6, 1 / 1.2);
     rampMat.color.setHex(0xd2cec2);
@@ -40132,6 +40134,9 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
     for (let x = LH.ancX0 + 18; x < LH.ancX1 - 12; x += 26) {
       if (Math.random() < 0.18) continue;   // 【fix217】装饰更密
       const px = x + (Math.random() - 0.5) * 8, pz = z + (Math.random() - 0.5) * 8;
+      // 【fix684·用户："城门口这里不要有其他物品"】城门洞/引道两侧不撒石桌石凳/灯笼等陈设：
+      // det() 会给这些摆件登记碰撞盒，车进出城门时蹭到就掉耐久并被卡死在门洞里。
+      if (px > 1636 && px < 1692 && pz > -146 && pz < -94) continue;
       // 【fix291】霍州署院墙以内不撒小摆设（院里有自己的石灯笼/古柏/月台）
       if (px > 1890 && px < 2160 && pz > -716 && pz < -136) continue;
       const r = Math.random();
