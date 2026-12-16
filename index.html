@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261216-fix682-laser-no-falloff">
+<meta name="cf-build" content="20261216-fix683-inspect-pose">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -34256,6 +34256,10 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     fist.scale.set(1, 0.9, 1.15); hand.add(fist);
     const knuckle = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.028, 0.03), band);
     knuckle.position.set(0, 0.028, -0.045); hand.add(knuckle);
+    // 【fix683】检视时整条右臂（肘/前臂/拳套）都会挡住居中的枪身，留引用以便临时隐藏；
+    // 武器是之后挂到 hand 上的独立节点，不在这个列表里，hide 时仍然可见。
+    g.userData.allMeshes = [];
+    g.traverse(o => { if (o.isMesh) g.userData.allMeshes.push(o); });
     g.userData.hand = hand;
     return g;
   }
@@ -34281,11 +34285,15 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     rig.visible = true;
     rig.position.copy(camera.position);
     rig.quaternion.copy(camera.quaternion);
-    // 【fix678】武器检视（PC 按 Y）：第一人称把武器举到视野中央、侧转 + 翻转展示，左手跟上去托住
+    // 【fix678→fix683】武器检视（PC 按 Y）：第一人称把武器举到视野中央、侧转 + 翻转展示；左手挪到画面左下外侧不挡枪
     const _ip = (typeof inspectProgress === 'function') ? inspectProgress() : 0;
     const _ie = _ip > 0 ? inspectEnv(_ip) : 0;
     const _isp = Math.sin(_ip * Math.PI * 2 * 1.5);
     const inspecting = _ie > 0.001;
+    // 【fix683】检视时整条右臂都会挡住居中的枪身，临时隐藏其所有网格；枪是 hand 的独立子节点不受影响
+    if (fpViewArmR && fpViewArmR.userData.allMeshes) {
+      for (const m of fpViewArmR.userData.allMeshes) m.visible = !inspecting;
+    }
     const fpKey = (key && key !== 'fist') ? key : null;
     if (fpKey !== fpViewWeaponKey) {
       if (fpViewWeapon) { if (fpViewWeapon.parent) fpViewWeapon.parent.remove(fpViewWeapon); fpViewWeapon = null; }
@@ -34337,9 +34345,10 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
     const reloadCycle = reloading ? Math.sin(rp * Math.PI * 6) : 0;   // 0→1 三个完整来回
 
     // 右臂先定姿，再取右手手腕位置（左手要贴过去，必须知道右臂这一帧转到哪）
-    // 【fix678】检视时右臂把武器举到视野中央（抬起 + 内收 + 略转）
-    fpViewArmR.position.x = bR.px - 0.13 * _ie;
-    fpViewArmR.position.y = bR.py + bob * (1 - _ie) + 0.13 * _ie;
+    // 【fix683·用户："检视的时候左手不要挡住，枪可以往屏幕中间一点展示"】
+    // 检视时右臂往画面中央多收 0.15m、再抬 0.06m，枪身整体落在准星附近。
+    fpViewArmR.position.x = bR.px - 0.28 * _ie;
+    fpViewArmR.position.y = bR.py + bob * (1 - _ie) + 0.19 * _ie;
     fpViewArmR.rotation.x = (sw > 0.01) ? (bR.x - sw * 0.85) : (bR.x + stepR * ampR - 0.30 * _ie);
     fpViewArmR.rotation.z = (sw > 0.01) ? (bR.z + sw * 0.40) : (bR.z - stepR * 0.06 + 0.14 * _ie);
     fpViewArmR.rotation.y = -0.12 - 0.10 * _ie;
@@ -34366,12 +34375,12 @@ if (isDevOn()) player.stamina = player.maxStamina;   // 【fix182】开发者模
         lrz += reloadCycle * 0.04;
       }
       if (inspecting) {
-        // 【fix678】检视：左手贴着右手/枪身一起翻看
-        ltx += -0.02 - _isp * 0.02 * _ie;
-        lty += 0.02 + Math.abs(_isp) * 0.015 * _ie;
-        ltz += 0.06 + _isp * 0.04 * _ie;
-        lrx += 0.06 + _isp * 0.10 * _ie;
-        lrz += -0.10 - _isp * 0.08 * _ie;
+        // 【fix683】检视：左手不再贴腕托枪（会挡住居中的枪身），改为收到画面左下外侧
+        ltx = bL.px - 0.18;
+        lty = bL.py - 0.30;
+        ltz = bL.pz + 0.08;
+        lrx = bL.x + 0.22;
+        lrz = bL.z - 0.12;
       }
     } else {
       // 持枪待机/走路 + 近战待机：和拿刀完全同一套自然摆动
