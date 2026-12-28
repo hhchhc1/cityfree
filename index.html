@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261228-fix690-round-btn">
+<meta name="cf-build" content="20261229-fix691-toggle-gray">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -536,6 +536,10 @@
   #setPanel #layoutModeRow { flex-wrap: wrap; gap: 7px; }
   #setPanel .mode-tab { flex: 1 1 auto; min-width: 62px; text-align: center; padding: 9px 6px; border-radius: 9px; background: #37475a; color: #cfe0f0; font-size: 13px; cursor: pointer; -webkit-user-select: none; user-select: none; border: 1px solid rgba(255,255,255,0.08); }
   #setPanel .mode-tab.active { background: #ffd76a; color: #22262b; font-weight: bold; border-color: #ffd76a; }
+  /* 【fix691·2026-12-29·用户："仿照下面这种关闭状态是灰色的，点击后换颜色"】
+     开关类按钮关闭时灰色（同 mode-tab 未选中），开启后黄色高亮（同 mode-tab.active）。 */
+  #setPanel .set-toggle { background: #37475a; color: #cfe0f0; border: 1px solid rgba(255,255,255,0.08); }
+  #setPanel .set-toggle.on { background: #ffd76a; color: #22262b; font-weight: bold; border-color: #ffd76a; }
   /* ---- 布局编辑工具条 ---- */
   #layoutBar {
     position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 120;
@@ -981,21 +985,14 @@
     <p class="set-desc">内测用。开启后：<b>金币无限</b>、<b>耐力常满</b>；<b>生命和普通模式一样</b>，不会变强。</p>
     <p class="set-desc">退出时会把进入前的金币原样还给你。</p>
     <div class="set-row">
-      <div class="map-btn" id="setDevBtn" style="background:#5b3f8f">🛠 开发者模式</div>
+      <div class="map-btn set-toggle" id="setDevBtn">🛠 开发者模式</div>
     </div>
   </div>
-<div class="set-sec">
-  <h4>🔍 水面排查</h4>
-  <p class="set-desc">点一下把所有<b>水平的水面</b>临时藏起来。如果那片水跟着消失，说明是水面平面；如果水还在，说明是地面画上去的。</p>
-  <div class="set-row">
-    <div class="map-btn" id="setWaterDbg" style="background:#7a3f22">🔍 临时隐藏水面</div>
-  </div>
-</div>
 <div class="set-sec">
   <h4>📍 屏幕坐标</h4>
   <p class="set-desc">打开后在屏幕左上角显示当前 <b>X / Z</b> 坐标，方便报位置。再点一次关掉。</p>
   <div class="set-row">
-    <div class="map-btn" id="setCoordBtn" style="background:#1f5f7a">📍 显示坐标：关</div>
+    <div class="map-btn set-toggle" id="setCoordBtn">📍 显示坐标：关</div>
   </div>
 </div>
 <!-- 【fix622·2026-12-04·用户："在设置里边加一个显示这种数据的按钮"】
@@ -1006,7 +1003,7 @@
   <p class="set-desc">打开后在屏幕左上角显示 <b>FPS、渲染调用、三角形、可见居民/城管、车流/城管车、分辨率</b>，用来排查卡顿。再点一次关掉。</p>
   <p class="set-desc set-dim">默认关闭，选择会随存档保存；原来的 <b>?debug=1</b> 仍然有效。</p>
   <div class="set-row">
-    <div class="map-btn" id="setPerfBtn" style="background:#1f5f7a">📊 显示性能数据：关</div>
+    <div class="map-btn set-toggle" id="setPerfBtn">📊 显示性能数据：关</div>
   </div>
 </div>
     <div class="set-sec">
@@ -1036,7 +1033,7 @@
       <p class="set-desc">开启后开车时可以自由转视角：电脑<b>按住鼠标右键拖动</b>，手机<b>滑动屏幕空白处</b>（和走路时一样）。左右环视、上下微调俯仰，视角会跟着车走。</p>
       <p class="set-desc set-dim">默认关闭，关闭时镜头固定在车头。坦克/直升机的炮塔瞄准仍用「长按攻击键拖动」。选择会随存档保存。</p>
       <div class="set-row">
-        <div class="map-btn" id="setVehLookBtn" style="background:#1f5f7a">🚗 车辆视角拖动：关</div>
+        <div class="map-btn set-toggle" id="setVehLookBtn">🚗 车辆视角拖动：关</div>
       </div>
     </div>
     <!-- 【fix539·2026-11-18·用户："设置里加一个是否开启摩托车可跳跃，默认关闭"】 -->
@@ -1045,7 +1042,7 @@
       <p class="set-desc">开启后骑摩托车时按 <b>空格</b>（手机点「跳」键）可以原地起跳；关闭时按了也不跳。自行车不受影响。</p>
       <p class="set-desc set-dim">默认关闭，选择会随存档保存。</p>
       <div class="set-row">
-        <div class="map-btn" id="setMotoJumpBtn" style="background:#1f5f7a">🏍 摩托车跳跃：关</div>
+        <div class="map-btn set-toggle" id="setMotoJumpBtn">🏍 摩托车跳跃：关</div>
       </div>
     </div>
     <!-- 【fix567·2026-11-24·用户："手机上画质比较低，枪战很卡，有时崩溃自动退出"】 -->
@@ -6249,6 +6246,7 @@ function setDevMode(on) {
     try { saveGame(); } catch (e) {}   // 还原后的金币立刻落盘
   }
   refreshDevBtnText();
+  try { const _sb = document.getElementById('setDevBtn'); if (_sb) _sb.classList.toggle('on', !!devMode); } catch (e) {}
   try { renderStats(); } catch (e) {}
 }
 // 【fix176】用户："把开发者选项弄到设置里边，不要在那个房子后边弄了"。
@@ -6276,33 +6274,13 @@ function setDevMode(on) {
     el.style.cssText = 'position:fixed;left:12px;top:128px;z-index:26;display:none;padding:4px 8px;border-radius:8px;background:rgba(8,12,20,0.82);color:#cfe6ff;font:600 12px/1.2 monospace;border:1px solid rgba(120,180,255,0.35);pointer-events:none';
     document.body.appendChild(el);
     window.__mmCoordEl = el;
-    // 【fix221】水面排查：把所有接近水平、高度在 -6~1 米之间的平面藏起来
-    const _wb = document.getElementById('setWaterDbg');
-    if (_wb) {
-      window.__waterHidden = [];
-      _wb.onclick = () => {
-        if (window.__waterHidden.length) {
-          for (const m of window.__waterHidden) m.visible = true;
-          window.__waterHidden.length = 0;
-          _wb.textContent = '🔍 临时隐藏水面';
-          return;
-        }
-        scene.traverse(o => {
-          if (!o.isMesh || !o.geometry) return;
-          if (o.geometry.type !== 'PlaneGeometry') return;
-          const wy = o.getWorldPosition(new THREE.Vector3()).y;
-          if (wy > 1 || wy < -6) return;
-          if (Math.abs(o.rotation.x) < 0.5) return;
-          o.visible = false;
-          window.__waterHidden.push(o);
-        });
-        _wb.textContent = '🔍 显示水面（已隐藏 ' + window.__waterHidden.length + ' 块）';
-      };
-    }
     // 【fix207】设置里的显示坐标开关
     const _cb = document.getElementById("setCoordBtn");
     if (_cb) {
-      const _sync = () => { _cb.textContent = window.__mmShowCoords ? "📍 显示坐标：开" : "📍 显示坐标：关"; };
+      const _sync = () => {
+        _cb.textContent = window.__mmShowCoords ? "📍 显示坐标：开" : "📍 显示坐标：关";
+        _cb.classList.toggle('on', !!window.__mmShowCoords);
+      };
       _cb.onclick = () => { window.__mmShowCoords = !window.__mmShowCoords; _sync(); };
       _sync();
     }
@@ -44373,7 +44351,7 @@ syncViewModeButtons();
 // 【fix538】车辆视角拖动开关（默认关，随存档保存）
 function syncVehLookBtn() {
   const b = document.getElementById('setVehLookBtn');
-  if (b) b.textContent = '🚗 车辆视角拖动：' + (PROGRESS.vehicleFreeLook ? '开' : '关');
+  if (b) { b.textContent = '🚗 车辆视角拖动：' + (PROGRESS.vehicleFreeLook ? '开' : '关'); b.classList.toggle('on', !!PROGRESS.vehicleFreeLook); }
 }
 function setVehLook(on) {
   PROGRESS.vehicleFreeLook = !!on;
@@ -44390,7 +44368,7 @@ syncVehLookBtn();
 // 【fix539】摩托车跳跃开关（默认关，随存档保存）
 function syncMotoJumpBtn() {
   const b = document.getElementById('setMotoJumpBtn');
-  if (b) b.textContent = '🏍 摩托车跳跃：' + (PROGRESS.motoJump ? '开' : '关');
+  if (b) { b.textContent = '🏍 摩托车跳跃：' + (PROGRESS.motoJump ? '开' : '关'); b.classList.toggle('on', !!PROGRESS.motoJump); }
 }
 function setMotoJump(on) {
   PROGRESS.motoJump = !!on;
@@ -44406,7 +44384,7 @@ syncMotoJumpBtn();
 // 【fix622】性能数据浮层开关（默认关，随存档保存；?debug=1 仍可强制显示）
 function syncPerfBtn() {
   const b = document.getElementById('setPerfBtn');
-  if (b) b.textContent = '📊 显示性能数据：' + (PROGRESS.showPerf ? '开' : '关');
+  if (b) { b.textContent = '📊 显示性能数据：' + (PROGRESS.showPerf ? '开' : '关'); b.classList.toggle('on', !!PROGRESS.showPerf); }
 }
 function setPerf(on) {
   PROGRESS.showPerf = !!on;
@@ -44512,7 +44490,10 @@ function syncLayoutModeTabs() {
 document.getElementById('settingsBtn').addEventListener('click', () => { document.getElementById('setPanel').style.display = 'block'; syncLayoutModeTabs(); syncViewModeButtons(); try { syncVehLookBtn(); } catch (e) {} try { syncMotoJumpBtn(); } catch (e) {} try { syncPerfBtn(); } catch (e) {} try { syncLookSensRow(); } catch (e) {} try { syncGfxRow(); } catch (e) {} });
 // 【fix180】设置面板里的开发者入口
 const _setDevBtn = document.getElementById('setDevBtn');
-if (_setDevBtn) _setDevBtn.addEventListener('click', () => { try { openDevPanel(); } catch (e) {} });
+if (_setDevBtn) {
+  _setDevBtn.classList.toggle('on', isDevOn());
+  _setDevBtn.addEventListener('click', () => { try { openDevPanel(); } catch (e) {} });
+}
 document.getElementById('setClose').addEventListener('click', () => { document.getElementById('setPanel').style.display = 'none'; });
 // 模式切换 tab：选中模式即更新高亮；正在编辑时切换 = 重进编辑（保留各自已存布局）
 document.querySelectorAll('#layoutModeRow .mode-tab').forEach(t => {
