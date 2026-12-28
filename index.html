@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261228-fix688-invisible-plateau">
+<meta name="cf-build" content="20261228-fix689-wing-base">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -38419,6 +38419,12 @@ LH_BLD.push({ minX: cx - B * 1.15, maxX: cx + B * 1.15, minZ: cz - B * 1.15, max
           const b = new THREE.Box3().setFromObject(m);
           const cx = (b.min.x + b.max.x) / 2;
           if (Math.abs(cx - AX) < 30) continue;        // 主甬道/院心/执事牌 不动
+          // 【fix689·2026-12-28·用户："好的，但是这里有悬空的建筑"】
+          // 根因：东西跨院实心台基(BX(52,2.6,120))本就贴地 [0,2.6]，此循环把它 +2.50 抬到 [2.5,5.1]，
+          // 底面悬空 2.5m；fix688 把侧翼高度归 0 后，人站地面 0 便看到整座跨院悬空。det 碰撞盒始终
+          // 记在未抬升的 [0,2.6]。修复：主院外(cx<X0-1 || cx>X1+1)的东西跨院不参与 +2.50，
+          // 台基回 [0,2.6] 贴地并与碰撞盒对齐，无悬空也无隐形抬升；主院内部件照旧抬到 5.10。
+          if (cx < X0 - 1 || cx > X1 + 1) continue;  // 东西跨院保持贴地 2.6 台地，不抬
           if (b.max.y > 9.5) continue;                // 高楼阁/大殿屋顶 不动
           if (b.min.y > 5.0) continue;                // 已经在上面的 不动
           m.position.y += DY;
