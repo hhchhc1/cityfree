@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261228-fix689-wing-base">
+<meta name="cf-build" content="20261228-fix690-round-btn">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -524,6 +524,14 @@
   #setPanel .set-range { flex: 1; height: 28px; accent-color: #ffd76a; cursor: pointer; }
   #setPanel .set-range-val { min-width: 56px; text-align: right; color: #ffd76a; font-weight: bold; font-size: 14px; }
   #setPanel .set-gray { background: #546e7a; }
+  /* 【fix690·2026-12-28·用户："把这些可以点击的按钮变为圆角矩形按钮"】
+     根因：圆角/内边距只写在 #mapPanel .map-btn，设置面板 #setPanel 里的 .map-btn 没有样式，
+     于是显示成紧贴文字的直角色块。这里统一补成圆角矩形按钮，内联 background 颜色不受影响。 */
+  #setPanel .map-btn { padding: 10px 18px; border-radius: 10px; font-size: 14px; font-weight: 700;
+    line-height: 1.35; display: inline-block; cursor: pointer; -webkit-user-select: none; user-select: none;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.30); border: 1px solid rgba(255,255,255,0.10); transition: filter .12s; }
+  #setPanel .map-btn:hover { filter: brightness(1.12); }
+  #setPanel .map-btn:active { filter: brightness(0.94); }
   /* 【2026-10-22·fix39】模式切换 tab（设置面板里选要调整哪个模式的按钮布局） */
   #setPanel #layoutModeRow { flex-wrap: wrap; gap: 7px; }
   #setPanel .mode-tab { flex: 1 1 auto; min-width: 62px; text-align: center; padding: 9px 6px; border-radius: 9px; background: #37475a; color: #cfe0f0; font-size: 13px; cursor: pointer; -webkit-user-select: none; user-select: none; border: 1px solid rgba(255,255,255,0.08); }
