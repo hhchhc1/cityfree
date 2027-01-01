@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20261229-fix691-toggle-gray">
+<meta name="cf-build" content="20270101-fix692-name">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -540,6 +540,29 @@
      开关类按钮关闭时灰色（同 mode-tab 未选中），开启后黄色高亮（同 mode-tab.active）。 */
   #setPanel .set-toggle { background: #37475a; color: #cfe0f0; border: 1px solid rgba(255,255,255,0.08); }
   #setPanel .set-toggle.on { background: #ffd76a; color: #22262b; font-weight: bold; border-color: #ffd76a; }
+  /* 【fix692·2027-01-01】起名字弹窗（首次进入 / 商店改名卡共用） */
+  #namePanel {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 132;
+    background: rgba(0,0,0,0.74);
+  }
+  #namePanel .nm-box {
+    width: min(88vw, 440px); background: #0f1c30; border: 2px solid #ffd76a; border-radius: 16px;
+    padding: 18px 16px 14px; color: #fff; font: 15px/1.6 sans-serif; text-align: center;
+    box-shadow: 0 0 30px rgba(255,215,106,0.35);
+  }
+  #namePanel .nm-title { font-size: 22px; font-weight: bold; color: #ffe08a; text-shadow: 0 0 12px #b98a1a; margin-bottom: 8px; }
+  #namePanel .nm-desc { font-size: 13px; color: #cfe4f2; margin-bottom: 10px; }
+  #namePanel .nm-input {
+    width: 94%; box-sizing: border-box; font-size: 17px; padding: 11px 10px; border-radius: 10px;
+    border: 1px solid #ffd76a; background: #16283f; color: #e8f6ff; outline: none; text-align: center;
+  }
+  #namePanel .nm-count { font-size: 12px; color: #8fa8bd; margin: 6px 0 2px; }
+  #namePanel .nm-msg { font-size: 12px; color: #ff9a9a; min-height: 18px; margin-bottom: 6px; }
+  #namePanel .nm-row { display: flex; gap: 10px; justify-content: center; margin-top: 10px; }
+  #namePanel .nm-btn { flex: 1; padding: 13px 0; border-radius: 10px; font: bold 16px sans-serif; border: none; cursor: pointer; }
+  #namePanel .nm-random { background: #23405c; color: #cfe9ff; }
+  #namePanel .nm-ok { background: linear-gradient(180deg,#ffe9a3,#f5c542); color: #2a2000; }
+  #namePanel .nm-cancel { background: #2a3542; color: #cfd8e2; }
   /* ---- 布局编辑工具条 ---- */
   #layoutBar {
     position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 120;
@@ -892,6 +915,23 @@
       </div>
     </div>
   </div>
+  <!-- 【fix692·2027-01-01·用户："设置一个起名字的玩法..."】首次进入取名 / 商店改名卡改名共用此面板 -->
+  <div id="namePanel" style="display:none">
+    <div class="nm-box">
+      <div class="nm-title" id="nmTitle">给自己起个名字</div>
+      <div class="nm-desc" id="nmDesc">最多 15 个字，进入游戏后可在设置里开启「显示名字」。</div>
+      <input class="nm-input" id="nameInput" type="text" maxlength="15" placeholder="输入你的名字（不超过15字）" autocomplete="off">
+      <div class="nm-count" id="nameCount">0 / 15</div>
+      <div class="nm-msg" id="nameMsg"></div>
+      <div class="nm-row">
+        <button class="nm-btn nm-random" id="nameRandom">🎲 随机摇一个</button>
+      </div>
+      <div class="nm-row">
+        <button class="nm-btn nm-ok" id="nameOk">确认</button>
+        <button class="nm-btn nm-cancel" id="nameCancel" style="display:none">取消</button>
+      </div>
+    </div>
+  </div>
   <div id="devBtn">开发者模式</div>
 <div id="signThemeBtn" onclick="cycleSignTheme()" style="display:none;position:fixed;left:12px;top:206px;z-index:85;padding:6px 12px;border-radius:8px;background:rgba(20,26,34,.92);color:#eaf4ff;font-size:14px;cursor:pointer;user-select:none;touch-action:manipulation;pointer-events:auto">🎨 路牌配色</div>
 <!-- 【fix119】一键切白天/夜晚：专门用来看新城区的夜间灯光 -->
@@ -988,6 +1028,13 @@
       <div class="map-btn set-toggle" id="setDevBtn">🛠 开发者模式</div>
     </div>
   </div>
+<div class="set-sec">
+  <h4>🪪 显示名字</h4>
+  <p class="set-desc">开启后在<b>人物头顶</b>显示你的名字：<b id="setNamePreview">未命名</b>。默认关闭，选择会随存档保存。想改名字可去商店买「改名卡」。</p>
+  <div class="set-row">
+    <div class="map-btn set-toggle" id="setNameBtn">🪪 显示名字：关</div>
+  </div>
+</div>
 <div class="set-sec">
   <h4>📍 屏幕坐标</h4>
   <p class="set-desc">打开后在屏幕左上角显示当前 <b>X / Z</b> 坐标，方便报位置。再点一次关掉。</p>
@@ -6299,6 +6346,7 @@ function setDevMode(on) {
   const _ndc = new THREE.Vector2(0, 0);
   window.addEventListener('keydown', (ev) => {
     if (ev.key !== 'p' && ev.key !== 'P') return;
+    if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
     try {
       const rc = new THREE.Raycaster();
       rc.setFromCamera(_ndc, camera);
@@ -14143,7 +14191,7 @@ const _ropeFrom = new THREE.Vector3(0, 1, 0), _ropeTo = new THREE.Vector3();
 // 【fix567·2026-11-24·用户："手机上画质比较低，枪战的时候会很卡，有时候直接崩溃自动退出"】
 // gfx：画质档位。'auto' = 跟随自动降质（旧行为）；'low'/'mid'/'high' = 玩家手动锁定。
 // 手动锁定后 updateAutoQuality() 不再插手 —— 用户明确选了档位，就不该被系统偷偷改回去。
-const PROGRESS = { tankUnlocked: false, flightPass: false, devMode: false, signTheme: 0, firstPerson: false, vehicleFreeLook: false, motoJump: false, gfx: 'auto', invLost: false, showPerf: false, lookSens: 1, devGold: null };   // 【fix633】devGold=进入开发者模式前的金币（随存档持久化，退出/刷新都能还原）   // 【fix63】开发者模式要能跨重启记住   // flightPass=永久往返机票（fix47）   // 【fix516】firstPerson=第一人称视角开关   // 【fix538】vehicleFreeLook=开车时能否自由拖动视角（默认关）   // 【fix539】motoJump=摩托车能否按空格跳跃（默认关）   // 【fix567】gfx=画质档位（auto/low/mid/high）   // 【fix576b】invLost=外族入侵时阵地失守（城市旗被恶魔旗换掉，下次打进攻战）   // 【fix622】showPerf=设置里的性能数据浮层开关（默认关）   // 【fix623】lookSens=视角/准星拖动灵敏度倍率（0.4~2，默认 1）
+const PROGRESS = { tankUnlocked: false, flightPass: false, devMode: false, signTheme: 0, firstPerson: false, vehicleFreeLook: false, motoJump: false, gfx: 'auto', invLost: false, showPerf: false, lookSens: 1, devGold: null, playerName: '', showName: false };   // 【fix692】playerName=玩家名字（首次进入取名，最多15字）；showName=是否在人物头顶显示名字（默认关）   // 【fix633】devGold=进入开发者模式前的金币（随存档持久化，退出/刷新都能还原）   // 【fix63】开发者模式要能跨重启记住   // flightPass=永久往返机票（fix47）   // 【fix516】firstPerson=第一人称视角开关   // 【fix538】vehicleFreeLook=开车时能否自由拖动视角（默认关）   // 【fix539】motoJump=摩托车能否按空格跳跃（默认关）   // 【fix567】gfx=画质档位（auto/low/mid/high）   // 【fix576b】invLost=外族入侵时阵地失守（城市旗被恶魔旗换掉，下次打进攻战）   // 【fix622】showPerf=设置里的性能数据浮层开关（默认关）   // 【fix623】lookSens=视角/准星拖动灵敏度倍率（0.4~2，默认 1）
 // 【fix623】视角/准星灵敏度的统一倍率。存档被手改坏时兜底回 1.0，避免拖动直接飞出去。
 function lookSensMul() {
   const v = Number(PROGRESS.lookSens);
@@ -19934,13 +19982,14 @@ addEventListener('keydown', e => {
     if (devPanelOpen && document.activeElement === document.getElementById('dvInput')) { devTryUnlock(); return; }
     if (ferrisPanelOpen && document.activeElement === document.getElementById('fpInput')) { ferrisPayAndRide(); return; }
     if (islandPanelOpen && document.activeElement === document.getElementById('isInput')) { islandSignApply(); return; }
+    if (namePanelOpen && document.activeElement === document.getElementById('nameInput')) { cfNameConfirm(); return; }
   }
   // 输入框聚焦 / 面板打开时，按键全部交给 UI，绝不让游戏热键误触：
   // 否则打密码会误开商店(B)、写祝福语打空格会起跳、数字键会切枪、方向键/空格还会被 preventDefault 吞掉
   const tgt = e.target || document.body;
   if (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA') return;
-  if (tgt.closest && tgt.closest('#ferrisPanel, #devPanel, #islandPanel')) return;
-  if (ferrisPanelOpen || devPanelOpen || islandPanelOpen) return;
+  if (tgt.closest && tgt.closest('#ferrisPanel, #devPanel, #islandPanel, #namePanel')) return;
+  if (ferrisPanelOpen || devPanelOpen || islandPanelOpen || namePanelOpen) return;
   const k = e.key.toLowerCase();
   keys[k] = true;
   if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
@@ -20352,7 +20401,7 @@ function isUiTouch(t) {
   // 【2026-10-15·修"点足球面板的按钮会触发移动轮盘"】这里必须把足球场的元素也列进来：
   // 漏掉它们的话，点「开赛」「取消」的触摸会被当成游戏触摸，直接把左下角摇杆拉起来 ——
   // 玩家看到的就是"点开赛就触发移动轮盘、点取消也不行"。
-  return !!(t && t.closest && t.closest('#atk, #weaponBtn, #btn, #gasBtn, #reverseBtn, #heliUpBtn, #heliDownBtn, #steerPad, #shopBtn, #shop, #kickBtn, #grappleBtn, #jump, #sprintBtn, #musicBtn, #skipBtn, #jobModal, #garageBtn, #minimap, #mapAvatar, #mapPanel, #statsPanel, #questTracker, #questOffer, #questResult, #invDeploy, #ferrisBtn, #ferrisOffBtn, #islandBtn, #islandPanel, #scopeBtn, #salvoBtn, #ferrisPanel, #devBtn, #devExitBtn, #devPanel, #soccerPanel, #soccerKick, #soccerPass, #soccerTackle, #soccerSprint, #setPanel, #layoutBar, #viewFirstBtn, #viewThirdBtn, #signThemeBtn, #flightPanel, #flBuyPerm, #flBuyOnce, #flCancel, #achvPanel, #achvClose'));
+  return !!(t && t.closest && t.closest('#atk, #weaponBtn, #btn, #gasBtn, #reverseBtn, #heliUpBtn, #heliDownBtn, #steerPad, #shopBtn, #shop, #kickBtn, #grappleBtn, #jump, #sprintBtn, #musicBtn, #skipBtn, #jobModal, #garageBtn, #minimap, #mapAvatar, #mapPanel, #statsPanel, #questTracker, #questOffer, #questResult, #invDeploy, #ferrisBtn, #ferrisOffBtn, #islandBtn, #islandPanel, #scopeBtn, #salvoBtn, #ferrisPanel, #devBtn, #devExitBtn, #devPanel, #soccerPanel, #soccerKick, #soccerPass, #soccerTackle, #soccerSprint, #setPanel, #layoutBar, #viewFirstBtn, #viewThirdBtn, #signThemeBtn, #flightPanel, #flBuyPerm, #flBuyOnce, #flCancel, #achvPanel, #achvClose, #namePanel'));
 }
 addEventListener('touchstart', e => {
   // 【fix53】机票面板必须在这里让位！
@@ -20361,7 +20410,7 @@ addEventListener('touchstart', e => {
   //   ① 被当成游戏触摸 → 落入摇杆分支 → 摇杆被拉到手指位置（用户报的"轮盘移到左手点的地方"）
   //   ② 随后 e.preventDefault() → 浏览器不合成 click → 三个按钮**全都点不动**
   // 两个症状同一个根因。（我当初只用 CDP 鼠标点击验证过，而手机走的是 touch 事件，漏了。）
-    if (invDeployOpen || ferrisPanelOpen || devPanelOpen || islandPanelOpen || flightPanelOpen || retPanelOpen || (window.__wikiPanelOpen && window.__wikiPanelOpen())) return;   // 【fix574b】部署面板让位；【fix237】民居百科面板也让位     // 【fix234】返程面板也要让位，否则手机点不动
+    if (invDeployOpen || ferrisPanelOpen || devPanelOpen || islandPanelOpen || flightPanelOpen || retPanelOpen || namePanelOpen || (window.__wikiPanelOpen && window.__wikiPanelOpen())) return;   // 【fix574b】部署面板让位；【fix237】民居百科面板也让位     // 【fix234】返程面板也要让位，否则手机点不动
   if (typeof achvPanelOpen === 'function' && achvPanelOpen()) return;   // 【fix507】成就面板打开时触摸让位，别把摇杆拉起来
   // 【2026-10-15】足球开赛面板开着时同样让位：否则点「开赛」「取消」会穿透到游戏里、把摇杆拉起来
   if (typeof SOC !== 'undefined' && SOC && SOC.panelOn) return;
@@ -22129,6 +22178,18 @@ function buildShopData() {
     desc: '一次性道具，刷卡瞬间生效：把通缉星级全部清零，并抹掉所有人（警察、居民、帮派）对你的仇恨，'
       + '围上来的警车会掉头离场。适合被满城追捕时脱身。刷完继续犯罪还会重新涨星。'
   });
+  // 【fix692·2027-01-01·用户："商店里边弄一个改名卡，1000金币，可以改一次，要去掉敏感词汇"】
+  SHOP_CATS[4].items.push({
+    key: 'renamecard', icon: '🪪', name: '改名卡', price: 1000,
+    owned: false, equipped: false, consumable: true,
+    stats: [
+      { label: '当前名字', val: (PROGRESS.playerName || '未命名') },
+      { label: '效果', val: '修改一次名字（最多 15 字）', cls: 'pos' },
+      { label: '价格', val: '1000 💰' }
+    ],
+    desc: '一次性道具：使用后可以修改一次自己的名字，最多 15 个字，不能包含违规词汇。'
+      + '确认改名时扣除 1000 金币；改名成功后可在「设置 → 显示名字」里把名字显示在人物头顶。'
+  });
   // 【fix504】获得载具卡：随机刷新全部 CAR_SHOP 车型中的一种到玩家身边
   SHOP_CATS[4].items.push({
     key: VEHICLE_CARD.key, icon: VEHICLE_CARD.icon, name: VEHICLE_CARD.name, price: VEHICLE_CARD.price,
@@ -22476,6 +22537,12 @@ function makeItemPreviewModel(key) {
   if (key === 'wantedcard') {
     card(0x243452);
     add(starShape(), goldM, 0.06, 0.03, 0.09);
+  } else if (key === 'renamecard') {
+    // 【fix692】改名卡：金色名牌 + 一支斜放的笔
+    card(0x3a3350);
+    add(new THREE.BoxGeometry(0.62, 0.16, 0.03), goldM, -0.05, 0.06, 0.08);
+    add(new THREE.CylinderGeometry(0.045, 0.045, 0.56, 8), mat(0xffd76a), 0.18, 0.02, 0.17, 0, 0, -0.6);
+    add(new THREE.ConeGeometry(0.06, 0.12, 8), mat(0x22262b), 0.34, 0.28, 0.17, 0, 0, -0.6);
   } else if (key === 'vehiclecard') {
     card(0x1f4a63);
     add(new THREE.BoxGeometry(0.68, 0.24, 0.30), blueM, 0.02, -0.04, 0.14);
@@ -22731,12 +22798,18 @@ function renderShopDetail(item) {
     }
   }
   else if (item.consumable) {
+    // 【fix692】改名卡：先打开改名面板，点确认改名时才扣 1000 金币
+    if (item.key === 'renamecard') {
+      if (gold >= item.price) { btnClass = 'can-buy'; btnText = '使用改名卡 ' + item.price + ' 💰'; }
+      else { btnClass = 'no-buy'; btnText = '金币不足'; }
+    } else {
     // 【fix507】免费传送卷（发现新大陆成就奖励）：有库存时按钮显示"免费使用 ×N"，且无视金币不足
     var _achvFree = 0;
     try { if (ACHY.tpFree && typeof ACHY.tpFree[item.key] === 'number') _achvFree = ACHY.tpFree[item.key]; } catch (eF) {}
     if (_achvFree > 0) { btnClass = 'can-buy'; btnText = '免费使用（赠） ×' + _achvFree; }
     else if (gold >= item.price) { btnClass = 'can-buy'; btnText = '使用（立即生效） ' + item.price + ' 💰'; }
     else { btnClass = 'no-buy'; btnText = '金币不足'; }
+    }
   }
   el.innerHTML =
     (shopCat === 'bag' ? '' : '<div class="shop-view" id="shopView"><div class="shop-view-tip">3D 实物模型</div></div>') +
@@ -22766,6 +22839,7 @@ function renderShopDetail(item) {
         if (item.key === 'vehiclecard') useVehicleCard();
         else if (item.key === 'repaircard') useRepairCard();
         else if (item.key === 'wantedcard') useWantedCard();
+        else if (item.key === 'renamecard') { cfNameOpen('card'); }
         else if (item.key === 'medkit' || item.key === 'stamkit') buyPack(item.key);   // 【fix564】血包/体力包
         else if (item.key === 'atkpack' || item.key === 'defpack') buyPack(item.key);  // 【fix589】攻/防强化包
         else if (item.key === 'nitro') buyClothes('nitro');
@@ -34857,7 +34931,7 @@ function saveGame() {
     equippedClothes: equippedClothes.slice(),   // 2026-10-13：穿戴状态也要存
     ownedCars: ownedCars.slice(),
     ammo: { ...ammoCount }, missions: { ...missions }, drivingId: state === 'drive' && currentCar ? currentCar.saveId : null,
-    progress: { tankUnlocked: !!PROGRESS.tankUnlocked, flightPass: !!PROGRESS.flightPass, devMode: !!PROGRESS.devMode, devGold: (typeof PROGRESS.devGold === 'number' ? PROGRESS.devGold : null), firstPerson: !!PROGRESS.firstPerson, vehicleFreeLook: !!PROGRESS.vehicleFreeLook, motoJump: !!PROGRESS.motoJump, gfx: PROGRESS.gfx || 'auto', invLost: !!PROGRESS.invLost, showPerf: !!PROGRESS.showPerf, lookSens: lookSensMul() },
+    progress: { tankUnlocked: !!PROGRESS.tankUnlocked, flightPass: !!PROGRESS.flightPass, devMode: !!PROGRESS.devMode, devGold: (typeof PROGRESS.devGold === 'number' ? PROGRESS.devGold : null), firstPerson: !!PROGRESS.firstPerson, vehicleFreeLook: !!PROGRESS.vehicleFreeLook, motoJump: !!PROGRESS.motoJump, gfx: PROGRESS.gfx || 'auto', invLost: !!PROGRESS.invLost, showPerf: !!PROGRESS.showPerf, lookSens: lookSensMul(), playerName: (typeof PROGRESS.playerName === 'string' ? PROGRESS.playerName : ''), showName: !!PROGRESS.showName },
     achv: { done: ACHY.done, count: ACHY.count, folkSeen: ACHY.folkSeen, bzSeen: ACHY.bzSeen, tpFree: ACHY.tpFree },   // 【fix507】成就进度持久化
     inventory: { medkit: invCount('medkit'), stamkit: invCount('stamkit'), atkpack: invCount('atkpack'), defpack: invCount('defpack'),
                  magicshard: invCount('magicshard'), magicammo: invCount('magicammo') },   // 【fix564/fix589/fix595】背包消耗品+万花筒材料
@@ -34985,7 +35059,7 @@ function restoreSaveGame() {
   currentWeapon = WEAPONS[data.currentWeapon] && ownedWeapons.includes(data.currentWeapon) ? data.currentWeapon : 'fist';
   if (data.missions) { missions.baseIntro = !!data.missions.baseIntro; missions.tankGate = typeof data.missions.tankGate === 'string' ? data.missions.tankGate : !!data.missions.tankGate; }
   // 解锁状态（坦克使用权等）
-  if (data.progress) { PROGRESS.tankUnlocked = !!data.progress.tankUnlocked; if (data.progress.flightPass !== undefined) PROGRESS.flightPass = !!data.progress.flightPass; if (data.progress.devMode !== undefined) PROGRESS.devMode = !!data.progress.devMode; if (typeof data.progress.devGold === 'number') PROGRESS.devGold = data.progress.devGold; else if (PROGRESS.devMode) PROGRESS.devGold = 0; /* fix633 旧存档无 devGold：退出归零，不把 999999 当备份 */ if (data.progress.firstPerson !== undefined) PROGRESS.firstPerson = !!data.progress.firstPerson; if (data.progress.vehicleFreeLook !== undefined) PROGRESS.vehicleFreeLook = !!data.progress.vehicleFreeLook; if (data.progress.motoJump !== undefined) PROGRESS.motoJump = !!data.progress.motoJump; if (typeof data.progress.gfx === 'string' && /^(auto|low|mid|high)$/.test(data.progress.gfx)) PROGRESS.gfx = data.progress.gfx; if (data.progress.invLost !== undefined) PROGRESS.invLost = !!data.progress.invLost; if (data.progress.showPerf !== undefined) PROGRESS.showPerf = !!data.progress.showPerf; if (data.progress.lookSens !== undefined) PROGRESS.lookSens = saveNumber(data.progress.lookSens, 1, 0.4, 2); try { if (PROGRESS.devMode && typeof setDevMode === 'function') setDevMode(true); } catch (e) {} }   // 【fix47】永久往返机票也要能存下来　【fix63】开发者模式跨重启保留（用户要求不要默认自动退出）　【fix516】第一人称视角跨重启保留　【fix538】车辆自由视角
+  if (data.progress) { PROGRESS.tankUnlocked = !!data.progress.tankUnlocked; if (data.progress.flightPass !== undefined) PROGRESS.flightPass = !!data.progress.flightPass; if (data.progress.devMode !== undefined) PROGRESS.devMode = !!data.progress.devMode; if (typeof data.progress.devGold === 'number') PROGRESS.devGold = data.progress.devGold; else if (PROGRESS.devMode) PROGRESS.devGold = 0; /* fix633 旧存档无 devGold：退出归零，不把 999999 当备份 */ if (data.progress.firstPerson !== undefined) PROGRESS.firstPerson = !!data.progress.firstPerson; if (data.progress.vehicleFreeLook !== undefined) PROGRESS.vehicleFreeLook = !!data.progress.vehicleFreeLook; if (data.progress.motoJump !== undefined) PROGRESS.motoJump = !!data.progress.motoJump; if (typeof data.progress.gfx === 'string' && /^(auto|low|mid|high)$/.test(data.progress.gfx)) PROGRESS.gfx = data.progress.gfx; if (data.progress.invLost !== undefined) PROGRESS.invLost = !!data.progress.invLost; if (data.progress.showPerf !== undefined) PROGRESS.showPerf = !!data.progress.showPerf; if (data.progress.lookSens !== undefined) PROGRESS.lookSens = saveNumber(data.progress.lookSens, 1, 0.4, 2); if (typeof data.progress.playerName === 'string') PROGRESS.playerName = String(data.progress.playerName).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 15); if (data.progress.showName !== undefined) PROGRESS.showName = !!data.progress.showName; try { if (PROGRESS.devMode && typeof setDevMode === 'function') setDevMode(true); } catch (e) {} }   // 【fix47】永久往返机票也要能存下来　【fix63】开发者模式跨重启保留（用户要求不要默认自动退出）　【fix516】第一人称视角跨重启保留　【fix538】车辆自由视角
   // 【fix507】成就进度恢复（静默，不重复发奖）
   try {
     if (data.achv) {
@@ -35728,7 +35802,7 @@ function gamePaused() {
   return vis('shop') || vis('mapPanel') || vis('statsPanel') || vis('questOffer') || vis('questResult')
       || vis('invDeploy')   // 【fix574b】外族入侵战前部署面板：调配时冻结世界
       || vis('ferrisPanel') || vis('devPanel') || vis('jobModal') || vis('islandPanel')
-      || vis('setPanel')
+      || vis('setPanel') || vis('namePanel')
       || vis('achvPanel')   // 【fix507】成就面板打开时暂停世界（手动关闭后恢复，非 update 驱动）
       || vis('flightPanel') || vis('retPanel')   // 【fix47】机票对话打开时也要暂停世界（否则对话时人物还能乱跑）
       // 【2026-10-21·fix38】布局编辑模式也要暂停：玩家在摆按钮时世界必须冻住，
@@ -43971,6 +44045,7 @@ const frameLoop = () => {
       if (_nearSign) { try { updateSignThemeBtnLabel(); } catch (e) {} }
     }
   } catch (e) {}
+  try { cfNameUpdateSprite(); } catch (e) {}
   updateAutoQuality();   // 自适应分辨率：连续掉帧就把像素比压下去（见函数注释）
   renderer.render(scene, camera);
   updateDebugHud();
@@ -44487,7 +44562,7 @@ function syncLayoutModeTabs() {
   if (!layoutEditing) layoutEditMode = getCurMode();
   document.querySelectorAll('#layoutModeRow .mode-tab').forEach(x => x.classList.toggle('active', x.getAttribute('data-m') === layoutEditMode));
 }
-document.getElementById('settingsBtn').addEventListener('click', () => { document.getElementById('setPanel').style.display = 'block'; syncLayoutModeTabs(); syncViewModeButtons(); try { syncVehLookBtn(); } catch (e) {} try { syncMotoJumpBtn(); } catch (e) {} try { syncPerfBtn(); } catch (e) {} try { syncLookSensRow(); } catch (e) {} try { syncGfxRow(); } catch (e) {} });
+document.getElementById('settingsBtn').addEventListener('click', () => { document.getElementById('setPanel').style.display = 'block'; syncLayoutModeTabs(); syncViewModeButtons(); try { syncVehLookBtn(); } catch (e) {} try { syncMotoJumpBtn(); } catch (e) {} try { syncPerfBtn(); } catch (e) {} try { syncLookSensRow(); } catch (e) {} try { syncGfxRow(); } catch (e) {} try { syncNameBtn(); } catch (e) {} });
 // 【fix180】设置面板里的开发者入口
 const _setDevBtn = document.getElementById('setDevBtn');
 if (_setDevBtn) {
@@ -44513,6 +44588,237 @@ document.getElementById('layReset').addEventListener('click', resetBtnLayout);
 document.getElementById('layDone').addEventListener('click', () => { saveBtnLayout(true); exitLayoutEdit(); });
 // 启动：读档并应用（比例 → 像素）
 loadBtnLayout(); applyBtnLayout(); applyJoyLayout();
+
+// ===== 【fix692·2027-01-01·用户："设置一个起名字的玩法，每个玩家进入游戏之后可以给自己起一个名字，
+//   也可以随机摇名字，字数不超过15个字，然后默认状态下不显示名字，然后在设置里边添加一个显示名字，
+//   点确认之后，名字就可以在人物的上方显示，然后商店里边弄一个改名卡，1000金币，可以改一次，
+//   要去掉敏感词汇，还有敏感字眼不要出现"】=====
+var NAME_MAX = 15;
+var NAME_CARD_PRICE = 1000;
+var namePanelOpen = false, namePanelMode = 'first';
+// 随机摇名字池：全部为健康昵称，最长 8 字（≤15）
+var NAME_RANDOM_POOL = [
+  '荷芷小霸王','城市漫游者','夜风行者','爱吃豆花的猫','古城守门人','编钟敲击手','南岛探险家','追风少年',
+  '街角咖啡师','午夜出租车','霓虹灯下','疾风剑客','小巷飞车党','楼顶观星人','雨中散步者','阳光收藏家',
+  '云端旅人','星河入梦','会飞的鱼','不迷路的鸽子','慢半拍先生','早睡早起侠','炸鸡配可乐','奶茶三分糖',
+  '披萨骑士','烤串大师','地铁终点站','天台养花人','追风筝的人','海边捡贝壳','雪糕刺客','凉风有信',
+  '秋月无边','一叶扁舟','山间清泉','竹林听雨','青石巷口','老城故事','云深不知处','长安故人',
+  '墨染青衣','剑胆琴心','逍遥游侠','江湖小虾米','客栈掌柜','镖局少东家','状元及第','书生意气',
+  '锦绣前程','风调雨顺','国泰民安','岁岁平安','平安喜乐','万事胜意','前程似锦','未来可期',
+  '打工皇帝','摸鱼达人','熬夜冠军','干饭第一名','快乐星球长','宇宙无敌手','银河修理员','时间旅人'
+];
+// 敏感词库：辱骂 / 色情 / 暴力 / 毒品 / 赌博 / 诈骗 / 分裂极端（归一化后子串匹配）
+var NAME_BAD_WORDS = [
+  '傻逼','傻b','傻比','煞笔','沙比','sb','装逼','牛逼','逼样','脑残','智障','弱智','白痴','蠢货','蠢猪',
+  '废物','垃圾','狗东西','狗屎','畜生','杂种','混蛋','王八蛋','滚蛋','贱人','贱货','婊子','妓女','嫖客',
+  '去死','死全家','你妈','他妈','操你','草泥马','草你妈','日你','干你','尼玛','妈卖批','mmp',
+  'fuck','shit','bitch','asshole','dick','pussy','cunt','nigger','bastard','whore','slut','idiot','moron','retard',
+  '色情','黄色网站','约炮','一夜情','裸聊','裸照','做爱','性交','口交','卖淫','援交','成人片','黄片','嫖娼','性服务',
+  '毒品','冰毒','海洛因','大麻','摇头丸','吸毒','贩毒','制毒','赌博','赌场','网赌','博彩','六合彩','洗钱','诈骗','传销',
+  '杀人','砍人','捅人','爆炸物','炸弹制作','恐怖袭击','恐怖分子','枪毙','自杀','自残','血腥','虐杀',
+  '分裂国家','颠覆国家','恐怖主义','极端主义','台独','藏独','疆独','港独','法轮功','邪教',
+  'porn','sex','nude','naked','rape','kill yourself','kys','suicide','nazi','hitler','terrorist'
+];
+function cfNameRaw(v) {
+  var s = String(v == null ? '' : v).replace(/[\r\n\t]/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '');
+  var arr = Array.from(s);
+  if (arr.length > NAME_MAX) s = arr.slice(0, NAME_MAX).join('');
+  return s;
+}
+function cfNameNormalize(s) {
+  var t = String(s || '');
+  t = t.replace(/[\u200b-\u200f\u202a-\u202e\ufeff]/g, '');
+  t = t.replace(/[\uFF01-\uFF5E]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); });
+  t = t.toLowerCase();
+  t = t.replace(/[\s_\-·.]+/g, '');
+  return t;
+}
+function cfNameValidate(raw) {
+  var s = cfNameRaw(raw).trim().replace(/\s+/g, ' ');
+  if (!s) return { ok: false, msg: '请先输入名字' };
+  if (/[^\u4e00-\u9fa5A-Za-z0-9 _\-·.]/.test(s)) return { ok: false, msg: '名字只能包含中文、字母、数字和 _ - · . 空格' };
+  var norm = cfNameNormalize(s);
+  if (!norm) return { ok: false, msg: '请先输入名字' };
+  for (var i = 0; i < NAME_BAD_WORDS.length; i++) {
+    if (norm.indexOf(NAME_BAD_WORDS[i]) >= 0) return { ok: false, msg: '名字包含违规词汇，请换一个' };
+  }
+  return { ok: true, name: s };
+}
+function cfNameCleanStored(v) {
+  var res = cfNameValidate(v);
+  return res.ok ? res.name : '';
+}
+function cfNameRoundRect(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+var playerNameSprite = null, playerNameTex = null, playerNameCanvas = null;
+function cfNameDrawSprite(name) {
+  name = String(name || '');
+  if (!name) { if (playerNameSprite) playerNameSprite.visible = false; return; }
+  if (typeof THREE === 'undefined' || typeof scene === 'undefined') return;
+  if (!playerNameCanvas) playerNameCanvas = document.createElement('canvas');
+  var cv = playerNameCanvas;
+  var ctx = cv.getContext('2d');
+  var FS = 56, PADX = 34, PADY = 18;
+  var font = 'bold ' + FS + 'px "Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif';
+  ctx.font = font;
+  var tw = Math.max(FS, Math.ceil(ctx.measureText(name).width));
+  var W = Math.min(2048, tw + PADX * 2);
+  var H = FS + PADY * 2 + 12;
+  cv.width = W; cv.height = H;
+  ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  cfNameRoundRect(ctx, 3, 3, W - 6, H - 6, (H - 6) / 2);
+  ctx.fillStyle = 'rgba(8,14,24,0.72)';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(255,215,106,0.92)';
+  ctx.stroke();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+  ctx.strokeText(name, W / 2, H / 2 + 2);
+  ctx.fillStyle = '#fff6d8';
+  ctx.fillText(name, W / 2, H / 2 + 2);
+  if (playerNameTex) { try { playerNameTex.dispose(); } catch (e) {} }
+  playerNameTex = new THREE.CanvasTexture(cv);
+  playerNameTex.minFilter = THREE.LinearFilter;
+  playerNameTex.magFilter = THREE.LinearFilter;
+  if (!playerNameSprite) {
+    var mat = new THREE.SpriteMaterial({ map: playerNameTex, transparent: true, depthWrite: false });
+    playerNameSprite = new THREE.Sprite(mat);
+    playerNameSprite.renderOrder = 50;
+    scene.add(playerNameSprite);
+  } else {
+    playerNameSprite.material.map = playerNameTex;
+    playerNameSprite.material.needsUpdate = true;
+  }
+  playerNameSprite.userData.name = name;
+  var worldH = 0.72;
+  playerNameSprite.scale.set(worldH * (W / H), worldH, 1);
+}
+function cfNameUpdateSprite() {
+  if (!playerNameSprite) return;
+  var name = (typeof PROGRESS !== 'undefined' && PROGRESS && PROGRESS.playerName) || '';
+  var show = !!(typeof PROGRESS !== 'undefined' && PROGRESS && PROGRESS.showName && name && typeof person !== 'undefined' && person && person.visible);
+  if (!show) { if (playerNameSprite.visible) playerNameSprite.visible = false; return; }
+  if (playerNameSprite.userData.name !== name) cfNameDrawSprite(name);
+  playerNameSprite.visible = true;
+  playerNameSprite.position.set(person.position.x, person.position.y + 2.15, person.position.z);
+}
+function cfNameSetMsg(t) { var el = document.getElementById('nameMsg'); if (el) el.textContent = t || ''; }
+function cfNameUpdateCount() {
+  var inp = document.getElementById('nameInput');
+  var c = document.getElementById('nameCount');
+  if (!inp) return;
+  var v = cfNameRaw(inp.value);
+  if (inp.value !== v) inp.value = v;
+  if (c) c.textContent = Array.from(v).length + ' / ' + NAME_MAX;
+}
+function cfNameOpen(mode) {
+  namePanelMode = (mode === 'card') ? 'card' : 'first';
+  var p = document.getElementById('namePanel');
+  if (!p) return;
+  var inp = document.getElementById('nameInput');
+  var title = document.getElementById('nmTitle');
+  var desc = document.getElementById('nmDesc');
+  var cancel = document.getElementById('nameCancel');
+  var ok = document.getElementById('nameOk');
+  if (title) title.textContent = (namePanelMode === 'card') ? '🪪 使用改名卡' : '🪪 给自己起个名字';
+  if (desc) desc.textContent = (namePanelMode === 'card')
+    ? '输入新名字（最多 15 个字，不能包含违规词汇）。确认后扣除 ' + NAME_CARD_PRICE + ' 金币。'
+    : '第一次进入城市，先给自己起个名字吧（最多 15 个字）。之后可在设置里开启「显示名字」。';
+  if (cancel) cancel.style.display = (namePanelMode === 'card') ? '' : 'none';
+  if (ok) ok.textContent = (namePanelMode === 'card') ? ('确认改名（-' + NAME_CARD_PRICE + ' 💰）') : '确认';
+  if (inp) inp.value = (namePanelMode === 'card') ? (PROGRESS.playerName || '') : '';
+  cfNameUpdateCount();
+  cfNameSetMsg('');
+  p.style.display = 'flex';
+  namePanelOpen = true;
+  try { if (inp && !isMobile) inp.focus(); } catch (e) {}
+}
+function cfNameClose() {
+  var p = document.getElementById('namePanel');
+  if (p) p.style.display = 'none';
+  namePanelOpen = false;
+}
+function cfNameConfirm() {
+  var inp = document.getElementById('nameInput');
+  var res = cfNameValidate(inp ? inp.value : '');
+  if (!res.ok) { cfNameSetMsg(res.msg); try { sfx('click'); } catch (e) {} return; }
+  if (namePanelMode === 'card') {
+    if (gold < NAME_CARD_PRICE) { cfNameSetMsg('金币不足，还差 ' + (NAME_CARD_PRICE - gold) + ' 金币'); return; }
+    gold -= NAME_CARD_PRICE;
+    try { sfx('coin'); } catch (e) {}
+  }
+  var wasCard = (namePanelMode === 'card');
+  PROGRESS.playerName = res.name;
+  try { saveGame(); } catch (e) {}
+  cfNameDrawSprite(res.name);
+  syncNameBtn();
+  cfNameClose();
+  try { floatText((wasCard ? '改名成功：' : '欢迎你，') + res.name, '#ffd76a'); } catch (e) {}
+  try { setHint((wasCard ? '改名成功：' : '名字已设置：') + res.name + '（可在设置里开启「显示名字」）'); } catch (e) {}
+  try { renderShop(); } catch (e) {}
+}
+function syncNameBtn() {
+  var b = document.getElementById('setNameBtn');
+  if (b) {
+    b.textContent = '🪪 显示名字：' + (PROGRESS.showName ? '开' : '关');
+    b.classList.toggle('on', !!PROGRESS.showName);
+  }
+  var pv = document.getElementById('setNamePreview');
+  if (pv) pv.textContent = PROGRESS.playerName || '未命名';
+}
+function setShowName(on) {
+  PROGRESS.showName = !!on;
+  syncNameBtn();
+  try { cfNameUpdateSprite(); } catch (e) {}
+  try { saveGame(); } catch (e) {}
+  try { setHint(PROGRESS.showName ? '名字显示：已开启（人物头顶）' : '名字显示：已关闭'); } catch (e) {}
+}
+(function () {
+  var b = document.getElementById('setNameBtn');
+  if (b) b.addEventListener('click', function () { setShowName(!PROGRESS.showName); });
+})();
+function cfNameBoot() {
+  // 【fix692 修正】restoreSaveGame() 执行时本模块的敏感词表尚未初始化，不能在读档处直接校验；
+  // 读档只做基础截断，这里再统一做敏感词/字符集清洗（被篡改或违规的名字会被清空并重新取名）。
+  if (PROGRESS.playerName) {
+    var _clean = cfNameCleanStored(PROGRESS.playerName);
+    if (_clean !== PROGRESS.playerName) {
+      PROGRESS.playerName = _clean;
+      try { saveGame(); } catch (e) {}
+    }
+  }
+  try { syncNameBtn(); } catch (e) {}
+  if (PROGRESS.playerName) { try { cfNameDrawSprite(PROGRESS.playerName); } catch (e) {} }
+  var inp = document.getElementById('nameInput');
+  if (inp) inp.addEventListener('input', cfNameUpdateCount);
+  var rb = document.getElementById('nameRandom');
+  if (rb) rb.addEventListener('click', function () {
+    var pool = NAME_RANDOM_POOL;
+    var cur = inp ? inp.value : '';
+    var pick = pool[Math.floor(Math.random() * pool.length)];
+    for (var i = 0; i < 6 && pick === cur; i++) pick = pool[Math.floor(Math.random() * pool.length)];
+    if (inp) inp.value = pick;
+    cfNameUpdateCount(); cfNameSetMsg('');
+  });
+  var ok = document.getElementById('nameOk');
+  if (ok) ok.addEventListener('click', cfNameConfirm);
+  var cancel = document.getElementById('nameCancel');
+  if (cancel) cancel.addEventListener('click', function () { cfNameSetMsg(''); cfNameClose(); });
+  if (!PROGRESS.playerName) cfNameOpen('first');
+}
+cfNameBoot();
 // 【2026-10-21·fix38 用户反馈"第一次上车开车卡几下，之后就不卡了"】
 // 和钩爪（fix36）同属"懒编译"家族，但触发点全在**首次驾驶**这条路上，boot 时场景里没有：
 // ① 尾烟：updateCarExhaust 在第一次踩油门时才 new 出"无贴图 + 透明"的 MeshBasicMaterial，
