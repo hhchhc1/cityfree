@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20270101-fix692-name">
+<meta name="cf-build" content="20270101-fix693-mp">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -563,6 +563,11 @@
   #namePanel .nm-random { background: #23405c; color: #cfe9ff; }
   #namePanel .nm-ok { background: linear-gradient(180deg,#ffe9a3,#f5c542); color: #2a2000; }
   #namePanel .nm-cancel { background: #2a3542; color: #cfd8e2; }
+  /* 【fix693·2027-01-01】联机模式输入框 */
+  #setPanel .mp-input {
+    flex: 1 1 150px; min-width: 0; box-sizing: border-box; font-size: 13px; padding: 9px 10px;
+    border-radius: 9px; border: 1px solid rgba(120,180,255,0.45); background: #16283f; color: #e8f6ff; outline: none;
+  }
   /* ---- 布局编辑工具条 ---- */
   #layoutBar {
     position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 120;
@@ -1028,6 +1033,19 @@
       <div class="map-btn set-toggle" id="setDevBtn">🛠 开发者模式</div>
     </div>
   </div>
+<div class="set-sec">
+  <h4>🌐 联机模式（局域网测试）</h4>
+  <p class="set-desc">同一张地图里和其他玩家一起逛：电脑上在游戏目录运行 <b>node server.js</b>，再用 <b>http://电脑IP:8787/</b> 打开游戏，填同一个房间码就能互相看到对方。</p>
+  <p class="set-desc set-dim">第一期只同步人物位置、朝向、走路动作和头顶名字，暂不支持互相攻击/载具同步。单机玩法不受影响。</p>
+  <div class="set-row" style="flex-wrap:wrap;gap:8px">
+    <input class="mp-input" id="mpUrl" type="text" placeholder="服务器地址（留空自动）" autocomplete="off">
+    <input class="mp-input" id="mpRoom" type="text" maxlength="12" placeholder="房间码（默认 city）" autocomplete="off">
+  </div>
+  <div class="set-row">
+    <div class="map-btn set-toggle" id="mpJoinBtn">🌐 加入联机</div>
+  </div>
+  <p class="set-desc set-dim" id="mpStatus">未连接</p>
+</div>
 <div class="set-sec">
   <h4>🪪 显示名字</h4>
   <p class="set-desc">开启后在<b>人物头顶</b>显示你的名字：<b id="setNamePreview">未命名</b>。默认关闭，选择会随存档保存。想改名字可去商店买「改名卡」。</p>
@@ -44045,6 +44063,7 @@ const frameLoop = () => {
       if (_nearSign) { try { updateSignThemeBtnLabel(); } catch (e) {} }
     }
   } catch (e) {}
+  try { mpTick(dt); mpUpdateRemote(dt); } catch (e) {}
   try { cfNameUpdateSprite(); } catch (e) {}
   updateAutoQuality();   // 自适应分辨率：连续掉帧就把像素比压下去（见函数注释）
   renderer.render(scene, camera);
@@ -44562,7 +44581,7 @@ function syncLayoutModeTabs() {
   if (!layoutEditing) layoutEditMode = getCurMode();
   document.querySelectorAll('#layoutModeRow .mode-tab').forEach(x => x.classList.toggle('active', x.getAttribute('data-m') === layoutEditMode));
 }
-document.getElementById('settingsBtn').addEventListener('click', () => { document.getElementById('setPanel').style.display = 'block'; syncLayoutModeTabs(); syncViewModeButtons(); try { syncVehLookBtn(); } catch (e) {} try { syncMotoJumpBtn(); } catch (e) {} try { syncPerfBtn(); } catch (e) {} try { syncLookSensRow(); } catch (e) {} try { syncGfxRow(); } catch (e) {} try { syncNameBtn(); } catch (e) {} });
+document.getElementById('settingsBtn').addEventListener('click', () => { document.getElementById('setPanel').style.display = 'block'; syncLayoutModeTabs(); syncViewModeButtons(); try { syncVehLookBtn(); } catch (e) {} try { syncMotoJumpBtn(); } catch (e) {} try { syncPerfBtn(); } catch (e) {} try { syncLookSensRow(); } catch (e) {} try { syncGfxRow(); } catch (e) {} try { syncNameBtn(); } catch (e) {} try { mpSyncUI(); } catch (e) {} });
 // 【fix180】设置面板里的开发者入口
 const _setDevBtn = document.getElementById('setDevBtn');
 if (_setDevBtn) {
@@ -44819,6 +44838,272 @@ function cfNameBoot() {
   if (!PROGRESS.playerName) cfNameOpen('first');
 }
 cfNameBoot();
+
+// ===== 【fix693·2027-01-01·用户："我希望这个小游戏后续发展方向可以实现联机，就是这一个地图里同时存在几个玩家"】
+// 第一期 MVP（本地局域网 + 仅人物同步）：设置里加入联机入口 → WebSocket 连接本地 node server.js →
+// 20Hz 广播自己的位置/朝向/移动/武器，接收并插值渲染其他玩家模型与头顶名字。不做战斗/载具同步。
+var MP = {
+  ws: null, joined: false, id: null, room: 'city', url: '', name: '',
+  lastSend: 0, remotes: {}, lastErr: ''
+};
+function mpDefaultUrl() {
+  var proto = location.protocol;
+  if (proto === 'http:' || proto === 'https:') {
+    if (/github\.io$/i.test(location.hostname)) return 'ws://localhost:8787';
+    if (location.port === '8787') return (proto === 'https:' ? 'wss://' : 'ws://') + location.host;
+    return (proto === 'https:' ? 'wss://' : 'ws://') + location.hostname + ':8787';
+  }
+  return 'ws://localhost:8787';
+}
+function mpSetStatus(t) { var el = document.getElementById('mpStatus'); if (el) el.textContent = t || ''; }
+function mpSyncUI() {
+  var b = document.getElementById('mpJoinBtn');
+  if (b) {
+    var on = !!(MP.ws && (MP.ws.readyState === 0 || MP.ws.readyState === 1));
+    b.textContent = on ? '⛔ 断开联机' : '🌐 加入联机';
+    b.classList.toggle('on', on);
+  }
+}
+function mpUpdateCount() {
+  if (!MP.joined) return;
+  var n = 1;
+  for (var k in MP.remotes) if (MP.remotes[k]) n++;
+  mpSetStatus('已连接 · 房间 ' + MP.room + ' · 在线 ' + n + ' 人');
+}
+function mpMakeNameSprite(name) {
+  var cv = document.createElement('canvas');
+  var ctx = cv.getContext('2d');
+  var FS = 56, PADX = 34, PADY = 18;
+  var font = 'bold ' + FS + 'px "Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif';
+  ctx.font = font;
+  var tw = Math.max(FS, Math.ceil(ctx.measureText(name).width));
+  var W = Math.min(2048, tw + PADX * 2);
+  var H = FS + PADY * 2 + 12;
+  cv.width = W; cv.height = H;
+  ctx = cv.getContext('2d');
+  ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  cfNameRoundRect(ctx, 3, 3, W - 6, H - 6, (H - 6) / 2);
+  ctx.fillStyle = 'rgba(8,14,24,0.72)'; ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(120,200,255,0.92)'; ctx.stroke();
+  ctx.lineJoin = 'round'; ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+  ctx.strokeText(name, W / 2, H / 2 + 2);
+  ctx.fillStyle = '#eaf6ff'; ctx.fillText(name, W / 2, H / 2 + 2);
+  var tex = new THREE.CanvasTexture(cv);
+  tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
+  var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+  var sp = new THREE.Sprite(mat);
+  sp.renderOrder = 50;
+  var worldH = 0.62;
+  sp.scale.set(worldH * (W / H), worldH, 1);
+  sp.userData.name = name;
+  return sp;
+}
+function mpAddRemote(id, name, st) {
+  id = Number(id);
+  if (!isFinite(id) || id === MP.id) return;
+  name = String(name == null ? '' : name).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 15) || ('玩家' + id);
+  if (MP.remotes[id]) {
+    if (MP.remotes[id].name !== name) mpRenameRemote(id, name);
+    mpApplyRemote(id, st);
+    return;
+  }
+  if (typeof makePlayer !== 'function' || typeof scene === 'undefined') return;
+  var g = makePlayer();
+  scene.add(g);
+  var sp = null;
+  try { sp = mpMakeNameSprite(name); scene.add(sp); } catch (e) {}
+  var x = Number(st && st.x) || 0, y = Number(st && st.y) || 0, z = Number(st && st.z) || 0, yaw = Number(st && st.yaw) || 0;
+  g.position.set(x, y, z);
+  g.rotation.y = yaw;
+  MP.remotes[id] = {
+    id: id, name: name, group: g, sprite: sp, phase: Math.random() * 6,
+    target: { x: x, y: y, z: z, yaw: yaw, mv: !!(st && st.mv), run: !!(st && st.run), wpn: (st && st.wpn) || 'fist' },
+    cur: { x: x, y: y, z: z, yaw: yaw },
+    lastSeen: performance.now()
+  };
+}
+function mpRenameRemote(id, name) {
+  var r = MP.remotes[id];
+  if (!r) return;
+  r.name = name;
+  try {
+    if (r.sprite && r.sprite.parent) r.sprite.parent.remove(r.sprite);
+    if (r.sprite && r.sprite.material) {
+      if (r.sprite.material.map) r.sprite.material.map.dispose();
+      r.sprite.material.dispose();
+    }
+  } catch (e) {}
+  r.sprite = null;
+  try { r.sprite = mpMakeNameSprite(name); scene.add(r.sprite); } catch (e) {}
+}
+function mpApplyRemote(id, st) {
+  var r = MP.remotes[id];
+  if (!r || !st) return;
+  if (st.x !== undefined) r.target.x = Number(st.x) || 0;
+  if (st.y !== undefined) r.target.y = Number(st.y) || 0;
+  if (st.z !== undefined) r.target.z = Number(st.z) || 0;
+  if (st.yaw !== undefined) r.target.yaw = Number(st.yaw) || 0;
+  r.target.mv = !!st.mv;
+  r.target.run = !!st.run;
+  if (st.wpn) r.target.wpn = String(st.wpn);
+  r.lastSeen = performance.now();
+}
+function mpRemoveRemote(id) {
+  var r = MP.remotes[id];
+  if (!r) return;
+  try { if (r.group && r.group.parent) r.group.parent.remove(r.group); } catch (e) {}
+  try {
+    if (r.sprite) {
+      if (r.sprite.parent) r.sprite.parent.remove(r.sprite);
+      if (r.sprite.material) {
+        if (r.sprite.material.map) r.sprite.material.map.dispose();
+        r.sprite.material.dispose();
+      }
+    }
+  } catch (e) {}
+  delete MP.remotes[id];
+}
+function mpRemoveAllRemote() {
+  for (var id in MP.remotes) mpRemoveRemote(id);
+  MP.remotes = {};
+}
+function mpUpdateRemote(dt) {
+  if (!MP.remotes) return;
+  var now = performance.now();
+  for (var id in MP.remotes) {
+    var r = MP.remotes[id];
+    if (!r) continue;
+    if (now - r.lastSeen > 12000) { mpRemoveRemote(id); mpUpdateCount(); continue; }
+    var d = dt || 0.016;
+    var k = Math.min(1, d * 12);
+    r.cur.x += (r.target.x - r.cur.x) * k;
+    r.cur.y += (r.target.y - r.cur.y) * k;
+    r.cur.z += (r.target.z - r.cur.z) * k;
+    var dy = r.target.yaw - r.cur.yaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    r.cur.yaw += dy * k;
+    try { r.group.position.set(r.cur.x, r.cur.y, r.cur.z); r.group.rotation.y = r.cur.yaw; } catch (e) {}
+    if (r.target.mv) {
+      r.phase += d * (r.target.run ? 13 : 9);
+      try { animateHuman(r.group, r.phase, 0, 'fist', true, 0, 0, 0); } catch (e) {}
+    } else {
+      r.phase += d * 1.5;
+      try { animateIdle(r.group, 2, r.phase); } catch (e) {}
+    }
+    if (r.sprite) r.sprite.position.set(r.cur.x, r.cur.y + 2.15, r.cur.z);
+  }
+}
+function mpHandleMsg(msg) {
+  if (!msg || !msg.t) return;
+  if (msg.t === 'welcome') {
+    MP.id = msg.id; MP.joined = true; MP.room = msg.room || MP.room; MP.lastErr = '';
+    mpUpdateCount();
+    mpSyncUI();
+  } else if (msg.t === 'peers') {
+    var list = Array.isArray(msg.list) ? msg.list : [];
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (p && p.id != null) mpAddRemote(p.id, p.name, p);
+    }
+    mpUpdateCount();
+  } else if (msg.t === 'join') {
+    mpAddRemote(msg.id, msg.name, msg);
+    mpUpdateCount();
+  } else if (msg.t === 'leave') {
+    mpRemoveRemote(msg.id);
+    mpUpdateCount();
+  } else if (msg.t === 's') {
+    if (msg.id == null) return;
+    if (!MP.remotes[msg.id]) { mpAddRemote(msg.id, msg.name, msg); mpUpdateCount(); return; }
+    mpApplyRemote(msg.id, msg);
+  } else if (msg.t === 'full') {
+    MP.lastErr = '房间已满（最多 ' + (msg.max || 16) + ' 人）';
+    mpSetStatus(MP.lastErr);
+    try { if (MP.ws) MP.ws.close(); } catch (e) {}
+  }
+}
+function mpDisconnect(silent) {
+  var ws = MP.ws;
+  MP.ws = null; MP.joined = false; MP.id = null;
+  if (ws) {
+    try { ws.onclose = null; ws.onmessage = null; ws.onerror = null; ws.onopen = null; ws.close(); } catch (e) {}
+  }
+  mpRemoveAllRemote();
+  if (!silent) mpSetStatus('未连接');
+  mpSyncUI();
+}
+function mpConnect() {
+  mpDisconnect(true);
+  var urlInp = document.getElementById('mpUrl');
+  var roomInp = document.getElementById('mpRoom');
+  var url = ((urlInp && urlInp.value.trim()) || mpDefaultUrl()).replace(/\/+$/, '');
+  if (!/^wss?:\/\//i.test(url)) url = 'ws://' + url;
+  var room = ((roomInp && roomInp.value.trim()) || 'city').replace(/[^A-Za-z0-9_\-]/g, '').slice(0, 16) || 'city';
+  try { localStorage.setItem('cfMpUrl', url); localStorage.setItem('cfMpRoom', room); } catch (e) {}
+  var name = (PROGRESS.playerName || '').trim() || ('玩家' + Math.floor(Math.random() * 900 + 100));
+  MP.url = url; MP.room = room; MP.name = name; MP.joined = false; MP.id = null; MP.lastErr = '';
+  mpSetStatus('连接中… ' + url + '（房间 ' + room + '）');
+  var ws;
+  try { ws = new WebSocket(url + '/?room=' + encodeURIComponent(room)); }
+  catch (e) { mpSetStatus('连接失败：服务器地址无效'); mpSyncUI(); return; }
+  MP.ws = ws;
+  mpSyncUI();
+  ws.onopen = function () {
+    try { ws.send(JSON.stringify({ t: 'hello', name: name })); } catch (e) {}
+  };
+  ws.onmessage = function (ev) {
+    var msg;
+    try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    mpHandleMsg(msg);
+  };
+  ws.onerror = function () {
+    if (MP.ws === ws && !MP.joined) MP.lastErr = '连接失败：请确认已运行 node server.js，且地址/端口正确';
+  };
+  ws.onclose = function () {
+    if (MP.ws !== ws) return;
+    var was = MP.joined;
+    MP.ws = null; MP.joined = false; MP.id = null;
+    mpRemoveAllRemote();
+    mpSetStatus(MP.lastErr || (was ? '连接已断开' : '未连接（连接失败或服务器未启动）'));
+    mpSyncUI();
+  };
+}
+function mpTick(dt) {
+  var ws = MP.ws;
+  if (!ws || ws.readyState !== 1 || !MP.joined) return;
+  var now = performance.now();
+  if (now - MP.lastSend < 50) return;
+  MP.lastSend = now;
+  var x = (typeof playerWorldX === 'function') ? playerWorldX() : person.position.x;
+  var z = (typeof playerWorldZ === 'function') ? playerWorldZ() : person.position.z;
+  var y = (typeof state !== 'undefined' && state === 'drive' && currentCar) ? currentCar.group.position.y : person.position.y;
+  var yaw = (typeof state !== 'undefined' && state === 'drive' && currentCar) ? currentCar.angle : personAngle.v;
+  var mv = false, run = false;
+  try {
+    mv = (state === 'walk') && (Math.abs(joyX) + Math.abs(joyY) > 0.15 || keys['w'] || keys['a'] || keys['s'] || keys['d']);
+    run = mv && (!!sprinting || !!sprintHeld);
+  } catch (e) {}
+  var wpn = (typeof currentWeapon !== 'undefined') ? currentWeapon : 'fist';
+  try {
+    ws.send(JSON.stringify({
+      t: 's', x: +x.toFixed(2), y: +y.toFixed(2), z: +z.toFixed(2), yaw: +yaw.toFixed(2),
+      mv: mv ? 1 : 0, run: run ? 1 : 0, wpn: wpn
+    }));
+  } catch (e) {}
+}
+function cfMpBoot() {
+  var urlInp = document.getElementById('mpUrl');
+  var roomInp = document.getElementById('mpRoom');
+  var savedUrl = '', savedRoom = '';
+  try { savedUrl = localStorage.getItem('cfMpUrl') || ''; savedRoom = localStorage.getItem('cfMpRoom') || ''; } catch (e) {}
+  if (urlInp && !urlInp.value) urlInp.value = savedUrl || mpDefaultUrl();
+  if (roomInp && !roomInp.value) roomInp.value = savedRoom || 'city';
+  var b = document.getElementById('mpJoinBtn');
+  if (b) b.addEventListener('click', function () { if (MP.ws) mpDisconnect(); else mpConnect(); });
+  mpSyncUI();
+}
+cfMpBoot();
 // 【2026-10-21·fix38 用户反馈"第一次上车开车卡几下，之后就不卡了"】
 // 和钩爪（fix36）同属"懒编译"家族，但触发点全在**首次驾驶**这条路上，boot 时场景里没有：
 // ① 尾烟：updateCarExhaust 在第一次踩油门时才 new 出"无贴图 + 透明"的 MeshBasicMaterial，
