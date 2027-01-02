@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20270102-fix700-name-height">
+<meta name="cf-build" content="20270102-fix701-sign-theme-dbl">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -36111,7 +36111,12 @@ function drawSignFace(ctx, ti) {
   }
 }
 const SIGN_THEME_NAMES = ['阳光黄·帝王紫', '黑曜石·甜酷粉', '火苗蓝·湖光绿', '樱桃红·冰薄荷绿', '电光蓝·霓虹赤'];
+var _signThemeLastSwitch = 0;
 function cycleSignTheme() {
+  // 【fix701】鼠标点一次会先后触发捕获层 mousedown 与 inline onclick，统一节流防切换两次
+  var _nowST = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  if (_nowST - _signThemeLastSwitch < 250) return;
+  _signThemeLastSwitch = _nowST;
   PROGRESS.signTheme = ((PROGRESS.signTheme || 0) + 1) % 5;
   try { if (window.__cfSignApply) window.__cfSignApply(); } catch (e) {}
   try { saveGame(); } catch (e) {}
