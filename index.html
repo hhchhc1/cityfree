@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20270102-fix699-name-ratio">
+<meta name="cf-build" content="20270102-fix700-name-height">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -44869,7 +44869,7 @@ function cfNameUpdateSprite() {
   if (!show) { if (playerNameSprite.visible) playerNameSprite.visible = false; return; }
   if (playerNameSprite.userData.name !== name) cfNameDrawSprite(name);
   playerNameSprite.visible = true;
-  playerNameSprite.position.set(person.position.x, person.position.y + 2.02, person.position.z);
+  playerNameSprite.position.set(person.position.x, person.position.y + 2.32, person.position.z);  // 【fix700】抬高 0.30，离头顶稍微高一点
 }
 function cfNameSetMsg(t) { var el = document.getElementById('nameMsg'); if (el) el.textContent = t || ''; }
 function cfNameUpdateCount() {
@@ -45127,7 +45127,7 @@ function mpUpdateRemote(dt) {
       r.phase += d * 1.5;
       try { animateIdle(r.group, 2, r.phase); } catch (e) {}
     }
-    if (r.sprite) r.sprite.position.set(r.cur.x, r.cur.y + 2.0, r.cur.z);
+    if (r.sprite) r.sprite.position.set(r.cur.x, r.cur.y + 2.30, r.cur.z);  // 【fix700】远程名字标签同步抬高 0.30
   }
 }
 function mpHandleMsg(msg) {
