@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20270102-fix702-sign-big">
+<meta name="cf-build" content="20270102-fix703-sign-wider">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -42643,22 +42643,22 @@ window.__woodBridge = { x0: 1492, x1: 1648, z: -120, hw: 3.4, y: 2.9 };   // 【
   const _signX = LH.rivX0 - 44, _signZ = DEST.z + 130;   // 立在 CBD 临河一侧（原 x=DEST.x 是河中央，会悬水）
   // —— 中央石柱（底座 + 柱身）—— 【fix702】路牌整体放大，柱身/底座按支撑比例略加粗
   const _pillarMat = new THREE.MeshLambertMaterial({ color: 0x4b5159 });
-  const _base = new THREE.Mesh(new THREE.BoxGeometry(26, 3.5, 26), _pillarMat);
+  const _base = new THREE.Mesh(new THREE.BoxGeometry(30, 3.5, 30), _pillarMat);
   _base.position.set(_signX, 1.75, _signZ); g.add(_base);
   const _pillarH = 44;
   const _pillar = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4.2, _pillarH, 16), _pillarMat);
   _pillar.position.set(_signX, 3 + _pillarH / 2, _signZ); g.add(_pillar);
-  // —— 顶部 4 面棱台（梯形牌面：顶半径 19 > 底半径 14 → 上宽下窄）—— 【fix702】约 1.45 倍
+  // —— 顶部 4 面棱台（梯形牌面：顶半径 24 > 底半径 18 → 上宽下窄）—— 【fix703】再加宽
   const _crownH = 32;
   const _crown = new THREE.Mesh(
-    new THREE.CylinderGeometry(19, 14, _crownH, 4),
+    new THREE.CylinderGeometry(24, 18, _crownH, 4),
     new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide })
   );
   _crown.rotation.y = Math.PI / 4;             // 让 4 个面正对 东南西北
   _crown.position.set(_signX, 3 + _pillarH + _crownH / 2, _signZ); g.add(_crown);
   // 棱台顶面用素色盖板，避免贴图被压成小圆露在顶部
   const _capMat = new THREE.MeshLambertMaterial({ color: 0x3a3f46 });
-  const _crownTop = new THREE.Mesh(new THREE.CylinderGeometry(19, 19, 0.6, 4), _capMat);
+  const _crownTop = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 0.6, 4), _capMat);
   _crownTop.rotation.y = Math.PI / 4; _crownTop.position.set(_signX, 3 + _pillarH + _crownH, _signZ); g.add(_crownTop);
   scene.add(g);
   // (3) 云：46 个云团（压扁的球拼出来），整组顶点色融合成 1~2 个网格 —— 否则是近 200 次调用
