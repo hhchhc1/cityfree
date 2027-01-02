@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20270101-fix693-mp">
+<meta name="cf-build" content="20270102-fix694-name-random">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -44626,6 +44626,50 @@ var NAME_RANDOM_POOL = [
   '锦绣前程','风调雨顺','国泰民安','岁岁平安','平安喜乐','万事胜意','前程似锦','未来可期',
   '打工皇帝','摸鱼达人','熬夜冠军','干饭第一名','快乐星球长','宇宙无敌手','银河修理员','时间旅人'
 ];
+// 【fix694·2027-01-02·用户："「🎲 随机摇一个」（64 个预设昵称池]多一点，可以随机组词，哪怕不是很符合正常逻辑语义"】
+// 随机组词词库：前缀（修饰/事物）× 后缀（身份/动物/食物/尾缀）× 连接词，组合数 100×100×6 级别
+var NAME_PART_A = [
+  '快乐','暴躁','迷糊','闪电','月光','彩虹','迷你','超级','摸鱼','熬夜',
+  '爱吃','追风','爱笑','神秘','温柔','中二','无敌','佛系','好奇','懒散',
+  '机灵','呆呆','勇敢','安静','傲娇','元气','社恐','话痨','夜行','早睡',
+  '碳水','银河','星际','深海','云端','山野','街角','屋顶','雨夜','晴天',
+  '冬日','夏日','秋风','春风','糖果','汽水','柠檬','抹茶','草莓','薄荷',
+  '焦糖','芝士','火锅','烧烤','豆花','奶茶','炸鸡','披萨','烤串','面包',
+  '奶油','香草','蜜桃','葡萄','芒果','西瓜','蓝莓','椰奶','咖啡','可乐',
+  '雪碧','热可可','冰淇淋','小笼包','煎饼','汤圆','饺子','麻薯','布丁','饭团',
+  '土豆','番茄','蘑菇','萝卜','白菜','南瓜','玉米','红薯','海盐','蜂蜜',
+  '桂花','茉莉','樱花','枫叶','雪花','流星','彩虹糖','棉花糖','跳跳糖','泡泡糖'
+];
+var NAME_PART_B = [
+  '小霸王','旅人','行者','骑士','船长','飞行员','探险家','收藏家','魔法师','剑客',
+  '侠客','掌柜','小虾米','猫','狗','仓鼠','企鹅','狐狸','兔子','小熊',
+  '鲸鱼','海豚','猫头鹰','鸽子','松鼠','考拉','熊猫','柠檬精','章鱼','乌贼',
+  '螃蟹','小龙虾','蜗牛','瓢虫','萤火虫','星星','月亮','太阳','云朵','彩虹',
+  '闪电','流星','雪球','浪花','泡泡','风铃','纸飞机','气球','风筝','积木',
+  '弹珠','陀螺','魔方','橡皮','铅笔','闹钟','路灯','邮筒','长椅','车站',
+  '路标','大王','公主','王子','冠军','达人','大师','学徒','菜鸟','高手',
+  '大侠','酱','君','仔','崽','宝','怪','精','侠','客',
+  '师','王','神','仙','魔','鬼','团子','丸子','饼','片',
+  '条','块','粒','号','机','猫猫','狗狗','豆豆','球球','崽崽'
+];
+var NAME_JOINERS = ['', '', '', '', '的', '小'];
+function cfNameRandomPick(cur) {
+  var i, nm, a, b, j;
+  for (i = 0; i < 40; i++) {
+    if (Math.random() < 0.30) {
+      nm = NAME_RANDOM_POOL[Math.floor(Math.random() * NAME_RANDOM_POOL.length)];
+    } else {
+      a = NAME_PART_A[Math.floor(Math.random() * NAME_PART_A.length)];
+      b = NAME_PART_B[Math.floor(Math.random() * NAME_PART_B.length)];
+      j = NAME_JOINERS[Math.floor(Math.random() * NAME_JOINERS.length)];
+      nm = a + j + b;
+    }
+    if (nm === cur) continue;
+    if (nm.length > NAME_MAX) continue;
+    if (cfNameValidate(nm).ok) return nm;
+  }
+  return NAME_RANDOM_POOL[Math.floor(Math.random() * NAME_RANDOM_POOL.length)];
+}
 // 敏感词库：辱骂 / 色情 / 暴力 / 毒品 / 赌博 / 诈骗 / 分裂极端（归一化后子串匹配）
 var NAME_BAD_WORDS = [
   '傻逼','傻b','傻比','煞笔','沙比','sb','装逼','牛逼','逼样','脑残','智障','弱智','白痴','蠢货','蠢猪',
@@ -44824,10 +44868,8 @@ function cfNameBoot() {
   if (inp) inp.addEventListener('input', cfNameUpdateCount);
   var rb = document.getElementById('nameRandom');
   if (rb) rb.addEventListener('click', function () {
-    var pool = NAME_RANDOM_POOL;
     var cur = inp ? inp.value : '';
-    var pick = pool[Math.floor(Math.random() * pool.length)];
-    for (var i = 0; i < 6 && pick === cur; i++) pick = pool[Math.floor(Math.random() * pool.length)];
+    var pick = cfNameRandomPick(cur);
     if (inp) inp.value = pick;
     cfNameUpdateCount(); cfNameSetMsg('');
   });
