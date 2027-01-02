@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20270102-fix694-name-random">
+<meta name="cf-build" content="20270102-fix695-name-size">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -44765,7 +44765,7 @@ function cfNameDrawSprite(name) {
     playerNameSprite.material.needsUpdate = true;
   }
   playerNameSprite.userData.name = name;
-  var worldH = 0.72;
+  var worldH = 0.52;   // 【fix695·2027-01-02·用户："还有这个局内的名字稍微小一点"】原 0.72 太大
   playerNameSprite.scale.set(worldH * (W / H), worldH, 1);
 }
 function cfNameUpdateSprite() {
@@ -44775,7 +44775,7 @@ function cfNameUpdateSprite() {
   if (!show) { if (playerNameSprite.visible) playerNameSprite.visible = false; return; }
   if (playerNameSprite.userData.name !== name) cfNameDrawSprite(name);
   playerNameSprite.visible = true;
-  playerNameSprite.position.set(person.position.x, person.position.y + 2.15, person.position.z);
+  playerNameSprite.position.set(person.position.x, person.position.y + 2.02, person.position.z);
 }
 function cfNameSetMsg(t) { var el = document.getElementById('nameMsg'); if (el) el.textContent = t || ''; }
 function cfNameUpdateCount() {
@@ -44935,7 +44935,7 @@ function mpMakeNameSprite(name) {
   var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
   var sp = new THREE.Sprite(mat);
   sp.renderOrder = 50;
-  var worldH = 0.62;
+  var worldH = 0.46;   // 【fix695】远程玩家名字标签同步缩小（原 0.62）
   sp.scale.set(worldH * (W / H), worldH, 1);
   sp.userData.name = name;
   return sp;
@@ -45033,7 +45033,7 @@ function mpUpdateRemote(dt) {
       r.phase += d * 1.5;
       try { animateIdle(r.group, 2, r.phase); } catch (e) {}
     }
-    if (r.sprite) r.sprite.position.set(r.cur.x, r.cur.y + 2.15, r.cur.z);
+    if (r.sprite) r.sprite.position.set(r.cur.x, r.cur.y + 2.0, r.cur.z);
   }
 }
 function mpHandleMsg(msg) {
