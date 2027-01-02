@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>城市自由人</title>
-<meta name="cf-build" content="20270102-fix698-moves">
+<meta name="cf-build" content="20270102-fix699-name-ratio">
 <!-- 【fix492】版本号放在 head 最前面：autoUpdateGuard 只抓文件前 128KB，
      three.js 内联后 BUILD 常量会被推到 600KB 之后，守卫就读不到了。
      现在守卫和运行时都从这里读，升版本只改这一处。 -->
@@ -44698,11 +44698,13 @@ function cfNameRandomPick(cur) {
   var i, nm, a, b, j, r;
   for (i = 0; i < 40; i++) {
     r = Math.random();
-    if (r < 0.25) {
+    // 【fix699·2027-01-02·用户："固定昵称池和词库组词比例大一点，成语池和招式池都弄成10%"】
+    // 固定池 35% / 成语池 10% / 招式池 10% / 词库组词 45%
+    if (r < 0.35) {
       nm = NAME_RANDOM_POOL[Math.floor(Math.random() * NAME_RANDOM_POOL.length)];
     } else if (r < 0.45) {
       nm = NAME_IDIOM_POOL[Math.floor(Math.random() * NAME_IDIOM_POOL.length)];
-    } else if (r < 0.65) {
+    } else if (r < 0.55) {
       nm = NAME_MOVE_POOL[Math.floor(Math.random() * NAME_MOVE_POOL.length)];
     } else {
       a = NAME_PART_A[Math.floor(Math.random() * NAME_PART_A.length)];
